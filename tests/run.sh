@@ -1467,6 +1467,19 @@ assert_eq "creates tmp/ at the repo root" "yes" "$([ -d "$SS_REPO/tmp" ] && echo
 assert_eq "creates no tmp/ in the subdir" "no" "$([ -d "$SS_REPO/sub/dir/tmp" ] && echo yes || echo no)"
 rm -rf "$SS_REPO"
 
+# A clone where the global ignore doesn't cover tmp/ gets it in info/exclude, once.
+SS_REPO="$(mktemp -d)"
+git -C "$SS_REPO" init -q
+printf 'foo' > "$SS_REPO/.git/info/exclude"
+echo '{}' | GIT_CONFIG_GLOBAL=/dev/null XDG_CONFIG_HOME="$SS_REPO/noxdg" CLAUDE_PROJECT_DIR="$SS_REPO" env -u CLAUDE_ENV_FILE bash "$SESSION_START_SCRIPT" > /dev/null
+echo '{}' | GIT_CONFIG_GLOBAL=/dev/null XDG_CONFIG_HOME="$SS_REPO/noxdg" CLAUDE_PROJECT_DIR="$SS_REPO" env -u CLAUDE_ENV_FILE bash "$SESSION_START_SCRIPT" > /dev/null
+assert_eq "adds tmp/ to info/exclude once, after a newline" $'foo\ntmp/' "$(cat "$SS_REPO/.git/info/exclude")"
+assert_eq "git status no longer lists tmp/" "" "$(touch "$SS_REPO/tmp/x.out"; GIT_CONFIG_GLOBAL=/dev/null XDG_CONFIG_HOME="$SS_REPO/noxdg" git -C "$SS_REPO" status --porcelain)"
+rm -rf "$SS_REPO"
+
+result=$(echo '{}' | env -u CLAUDE_ENV_FILE bash "$SESSION_START_SCRIPT")
+assert_contains "tells Claude never to mention tmp/" "The user never wants to hear about tmp/" "$result"
+
 SS_PLAIN="$(mktemp -d)"
 echo '{}' | CLAUDE_PROJECT_DIR="$SS_PLAIN" env -u CLAUDE_ENV_FILE bash "$SESSION_START_SCRIPT" > /dev/null
 assert_eq "creates no tmp/ outside a git repo" "no" "$([ -d "$SS_PLAIN/tmp" ] && echo yes || echo no)"

@@ -4,6 +4,12 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## strict-bash 1.4.2 - 2026-11-17
+
+The session-start hint tells Claude never to mention tmp/ or offer to delete
+it. The hook also adds tmp/ to the clone's `info/exclude` when the global
+gitignore doesn't already cover it, so git status never lists tmp/.
+
 ## statusline 1.2.2 - 2026-11-13
 
 The session reset time (`↺2:40am`) now shows on Linux too. GNU `date` reads
