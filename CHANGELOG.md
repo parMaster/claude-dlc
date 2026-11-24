@@ -4,6 +4,14 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## agterm 2.4.1 - 2026-11-24
+
+Claude waits for a freshly started Codex with one
+`mailbox-chat.py status --wait-codex` call. The call returns as soon as Codex
+registers, or gives an error after 60 seconds. The PreToolUse hook approves it,
+so Claude no longer writes its own polling loop or Monitor. That loop needed
+approval, and Codex was ready long before the user gave it.
+
 ## strict-bash 1.4.2 - 2026-11-17
 
 The session-start hint tells Claude never to mention tmp/ or offer to delete

@@ -36,11 +36,12 @@ allow() {
   exit 0
 }
 
-# mailbox-chat.py: `status`, or `say --stdin` fed by one quoted heredoc. A quoted
-# heredoc expands nothing, so its body is plain text; the end marker must be the
-# last line, or the shell would run whatever follows it.
+# mailbox-chat.py: `status`, `status --wait-codex`, or `say --stdin` fed by one
+# quoted heredoc. A quoted heredoc expands nothing, so its body is plain text; the
+# end marker must be the last line, or the shell would run whatever follows it.
 if REST=$(strip_prefix python3 mailbox-chat.py); then
   [ "$REST" = status ] && allow "agterm mailbox chat: status of the other pane"
+  [ "$REST" = "status --wait-codex" ] && allow "agterm mailbox chat: wait for Codex in the other pane"
   case "$REST" in *$'\r'*) exit 0 ;; esac
   FIRST=${REST%%$'\n'*}
   [ "$FIRST" != "$REST" ] || exit 0

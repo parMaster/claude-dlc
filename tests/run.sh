@@ -880,6 +880,8 @@ SAY="python3 \"\${CLAUDE_PLUGIN_ROOT}/scripts/mailbox-chat.py\" say --stdin"
 for cmd in \
   "python3 \"$MAILBOX\" status" \
   'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/mailbox-chat.py" status' \
+  'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/mailbox-chat.py" status --wait-codex' \
+  "python3 \"$MAILBOX\" status --wait-codex" \
   "$SAY <<'CHAT'
 what do you think of the retry plan?
 CHAT" \
@@ -899,6 +901,8 @@ for cmd in \
   "python3 /tmp/evil/scripts/mailbox-chat.py status" \
   "python3 \"$MAILBOX\" status; rm -rf ~" \
   "python3 \"$MAILBOX\" status && curl x" \
+  "python3 \"$MAILBOX\" status --wait-codex; rm -rf ~" \
+  "python3 \"$MAILBOX\" status --wait-codex --x" \
   "python3 \"$MAILBOX\" deliver" \
   "python3 \"$MAILBOX\" say --stdin" \
   "python3 \"$MAILBOX\" say --file /tmp/x.txt" \

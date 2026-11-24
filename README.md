@@ -188,9 +188,9 @@ One-time setup:
    - an `on message … agterm-hook` line in agterm's `hooks.conf`, which hands mail to Codex, then `agtermctl hooks reload`
 3. In Codex, open `/hooks` and trust the agterm plugin hooks. Codex asks again whenever `hooks.json` changes.
 
-Claude starts Codex as `codex --no-daemon "Answer with the single word READY."`. The first prompt matters, because Codex can take mail only after its first prompt runs. If you start Codex yourself, use the same line.
+Claude starts Codex as `codex --no-daemon "Answer with the single word READY."`. The first prompt matters, because Codex can take mail only after its first prompt runs. If you start Codex yourself, use the same line. Claude then waits for it with one `mailbox-chat.py status --wait-codex` call, which returns as soon as Codex registers.
 
-The PreToolUse hook also approves Claude's `mailbox-chat.py status`, and `say --stdin` fed by one quoted heredoc. It approves nothing else from that script.
+The PreToolUse hook also approves Claude's `mailbox-chat.py status` and `status --wait-codex`, and `say --stdin` fed by one quoted heredoc. It approves nothing else from that script.
 
 Limits: unread mail is lost when agterm quits or the pane closes. After `/clear` in Codex, give it a prompt before the chat goes on. Needs agterm 0.40.0+, Codex with `codex queue`, and `python3` 3.9+. Adapted from agterm's [two-agent-mailbox-chat](https://github.com/umputun/agterm/tree/master/cookbook/two-agent-mailbox-chat) recipe (MIT, Umputun).
 

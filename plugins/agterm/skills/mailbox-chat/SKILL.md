@@ -82,9 +82,12 @@ To start Codex:
    - Anything else: ask the user before replacing it, because the restart ends that program.
 3. Start Codex in that pane:
    `agtermctl session restart --target "$AGTERM_SESSION_ID" --pane-id <peerPane> --command 'codex --no-daemon "Answer with the single word READY."'`
-4. Wait until it can take mail: run `status` every 3 seconds, at most 20 times, until `receiver` is
-   `codex`. This is a readiness check, not waiting for a reply.
-5. If it never reports `codex`, stop and tell the user. The usual cause is that Codex hasn't trusted
+4. Wait until it can take mail with one call:
+   `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/mailbox-chat.py" status --wait-codex`.
+   It returns as soon as `receiver` is `codex`, and gives up after 60 seconds. Run it right after
+   the restart, as its own call. Never write a loop, a `sleep` or a Monitor for this wait: those
+   need the user's approval, and Codex is up long before they give it.
+5. If it returns an `error`, stop and tell the user. The usual cause is that Codex hasn't trusted
    the agterm plugin hooks yet: they open `/hooks` in the Codex pane and trust them.
 
 Never put the topic on Codex's command line. Send it as the first message.

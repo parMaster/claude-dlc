@@ -293,6 +293,37 @@ class SayTest(StateTest):
         mc.Waiter(SID, RIGHT).mark_busy()
         self.assertEqual(mc.status(), {"pane": LEFT, "peerPane": RIGHT, "receiver": "claude", "peerBusy": True})
 
+    def test_status_wait_codex_returns_once_codex_registers(self):
+        self.use(FakeRun())
+        sleeps = []
+
+        def sleep(seconds):
+            sleeps.append(seconds)
+            if len(sleeps) == 2:
+                self.register_codex(RIGHT)
+
+        with mock.patch.object(mc.time, "sleep", sleep):
+            result = mc.status(wait_codex=True)
+        self.assertEqual(result, {"pane": LEFT, "peerPane": RIGHT, "receiver": "codex"})
+        self.assertEqual(len(sleeps), 2)
+
+    def test_status_wait_codex_does_not_sleep_when_codex_is_there(self):
+        self.use(FakeRun())
+        self.register_codex(RIGHT)
+        with mock.patch.object(mc.time, "sleep", side_effect=AssertionError("slept")):
+            self.assertEqual(mc.status(wait_codex=True)["receiver"], "codex")
+
+    def test_status_wait_codex_times_out_with_an_error(self):
+        self.use(FakeRun())
+        clock = iter(range(0, 1000, 10))
+        with mock.patch.object(mc.time, "monotonic", lambda: next(clock)), mock.patch.object(mc.time, "sleep"), \
+                mock.patch("sys.stdout", io.StringIO()) as out:
+            code = mc.main(["status", "--wait-codex"])
+        result = json.loads(out.getvalue())
+        self.assertEqual(code, 1)
+        self.assertEqual(result["receiver"], "none")
+        self.assertIn("no codex registered in pane PR within 60s", result["error"])
+
 
 class CourierTest(StateTest):
     def test_deliver_renders_other_mail_before_queueing(self):

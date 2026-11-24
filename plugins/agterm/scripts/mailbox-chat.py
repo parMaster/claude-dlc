@@ -31,6 +31,8 @@ LABEL = "[peer chat]"
 REPLY_LINE = "If you answer, use mailbox-chat.py say; do not reply only to acknowledge."
 WAIT_ROUND_SECONDS = 30
 WAKE = 2
+CODEX_START_SECONDS = 60
+CODEX_START_POLL_SECONDS = 1.0
 # codex global options that take a value, skipped to find its subcommand
 CODEX_VALUE_FLAGS = frozenset({"-c", "--config", "--enable", "--disable", "--remote", "--remote-auth-token-env",
                                "-i", "--image", "-m", "--model", "--local-provider", "-p", "--profile",
@@ -412,12 +414,21 @@ def say(text: str) -> dict[str, Any]:
     return result
 
 
-def status() -> dict[str, Any]:
+def status(wait_codex: bool = False) -> dict[str, Any]:
+    """the other pane and its receiver; with `wait_codex`, first wait for a codex there to register."""
     sid, pane = own_identity()
     peer = other_pane(sid, pane)
-    result: dict[str, Any] = {"pane": pane, "peerPane": peer, "receiver": receiver(sid, peer)}
-    if result["receiver"] == "claude":
+    found = receiver(sid, peer)
+    # an agent's shell can't loop or sleep without a permission prompt, so the wait for a fresh codex lives here
+    deadline = time.monotonic() + CODEX_START_SECONDS
+    while wait_codex and found != "codex" and time.monotonic() < deadline:
+        time.sleep(CODEX_START_POLL_SECONDS)
+        found = receiver(sid, peer)
+    result: dict[str, Any] = {"pane": pane, "peerPane": peer, "receiver": found}
+    if found == "claude":
         result["peerBusy"] = Waiter(sid, peer).busy()
+    if wait_codex and found != "codex":
+        result["error"] = f"no codex registered in pane {peer} within {CODEX_START_SECONDS}s"
     return result
 
 
@@ -554,7 +565,9 @@ def main(argv: list[str] | None = None) -> int:
     say_input = say_cmd.add_mutually_exclusive_group(required=True)
     say_input.add_argument("--stdin", action="store_true", help="read the message from stdin")
     say_input.add_argument("--file", metavar="PATH", help="read the message from a file, which is kept")
-    sub.add_parser("status", help="the other pane and which receiver serves it")
+    status_cmd = sub.add_parser("status", help="the other pane and which receiver serves it")
+    status_cmd.add_argument("--wait-codex", action="store_true",
+                            help=f"first wait up to {CODEX_START_SECONDS}s for a codex there to register")
     deliver_cmd = sub.add_parser("deliver", help="hand a codex pane's waiting mail to its thread")
     deliver_cmd.add_argument("--pane", help="pane id, default: this pane")
     sub.add_parser("claude-hook", help="Claude Code hook: deliver this pane's mail")
@@ -571,7 +584,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "say":
             result = say(read_message_file(args.file) if args.file is not None else sys.stdin.read())
         elif args.cmd == "status":
-            result = status()
+            result = status(args.wait_codex)
         else:
             sid, pane = own_identity()
             result = {"delivered": Courier(sid, args.pane or pane).deliver()}
