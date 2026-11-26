@@ -4,6 +4,11 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## agterm 2.4.2 - 2026-11-26
+
+The sidebar info line shows commits ahead (`↑N`) in mint instead of blue.
+Blue was unreadable on a gray, selected row.
+
 ## agterm 2.4.1 - 2026-11-24
 
 Claude waits for a freshly started Codex with one

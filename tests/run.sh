@@ -1040,11 +1040,11 @@ assert_eq "ticket branch in sync shows the bold key" \
 
 gi_commit two
 gi_commit three
-assert_contains "ahead shows blue ↑N" '**TASK\-123** ^[↑2](color: "blue") --target' "$(run_git_info PostToolUse)"
+assert_contains "ahead shows mint ↑N" '**TASK\-123** ^[↑2](color: "mint") --target' "$(run_git_info PostToolUse)"
 
 echo x >> "$GI_REPO/one"
 echo y > "$GI_REPO/untracked"
-assert_contains "changed and untracked files show no count" '**TASK\-123** ^[↑2](color: "blue") --target' "$(run_git_info Stop)"
+assert_contains "changed and untracked files show no count" '**TASK\-123** ^[↑2](color: "mint") --target' "$(run_git_info Stop)"
 
 gi_git checkout -- one
 rm "$GI_REPO/untracked"

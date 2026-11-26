@@ -59,7 +59,7 @@ fi
 name=$(printf '%s' "$name" | sed 's/[][\\`*_{}()<>#+!|~^&.-]/\\&/g')
 
 line="**$name**"
-[ "$ahead" -gt 0 ] && line="$line ^[↑$ahead](color: \"blue\")"
+[ "$ahead" -gt 0 ] && line="$line ^[↑$ahead](color: \"mint\")"
 [ "$behind" -gt 0 ] && line="$line ^[↓$behind](color: \"purple\")"
 
 # 24 hours, the API's ceiling: a Claude killed before SessionEnd still leaves no line behind for good.
