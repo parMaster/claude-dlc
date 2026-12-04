@@ -111,8 +111,8 @@ reference, kebab-case):
 ```markdown
 # WBS: [Epic Title]
 
-**Scope source:** [ticket/epic reference, or "ad hoc — no ticket system"]
-**Definition of Done (epic-level):** [one sentence]
+- **Scope source:** [ticket/epic reference, or "ad hoc — no ticket system"]
+- **Definition of Done (epic-level):** [one sentence]
 
 ---
 
@@ -129,16 +129,16 @@ reference, kebab-case):
 ## Iterations
 
 ### Iteration 1: [name]
-**Tickets:** [ticket IDs/titles in this iteration]
-**Status:** not started
-**Grouping rationale:** [why these tickets are together, or "ungrouped — stands alone"]
-**INVEST notes:** [anything flagged in Step 3, or "clean"]
+- **Tickets:** [ticket IDs/titles in this iteration]
+- **Status:** not started
+- **Grouping rationale:** [why these tickets are together, or "ungrouped — stands alone"]
+- **INVEST notes:** [anything flagged in Step 3, or "clean"]
 
 ### Iteration 2: [name]
-**Tickets:** [...]
-**Status:** not started
-**Grouping rationale:** [...]
-**INVEST notes:** [...]
+- **Tickets:** [...]
+- **Status:** not started
+- **Grouping rationale:** [...]
+- **INVEST notes:** [...]
 
 ## Progress Log
 - [today's date]: WBS created. [N] iterations defined.

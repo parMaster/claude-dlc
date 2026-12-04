@@ -4,6 +4,12 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## planning 3.7.3 - 2026-12-04
+
+The oversight WBS template writes iteration fields and header fields as
+bullet lists. Before, they were bare lines that Markdown joined into one
+paragraph.
+
 ## global-rules 2.3.0 - 2026-12-04
 
 The setup hook sets `autoMemoryEnabled: false`, so Claude no longer offers
