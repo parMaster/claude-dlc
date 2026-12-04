@@ -4,6 +4,12 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## global-rules 2.3.0 - 2026-12-04
+
+The setup hook sets `autoMemoryEnabled: false`, so Claude no longer offers
+to save things to memory or saves them unasked. The "Auto-Memory Discipline"
+rules are gone. Their "propose and ask" line caused the constant offers.
+
 ## agterm 2.4.2 - 2026-11-26
 
 The sidebar info line shows commits ahead (`↑N`) in mint instead of blue.

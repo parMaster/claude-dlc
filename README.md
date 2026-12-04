@@ -236,8 +236,9 @@ Run `claude --init-only` once after install. The setup hook is additive and idem
 - sets `attribution` to `{"commit": "", "pr": ""}` so Claude Code doesn't add a Co-Authored-By trailer or PR attribution line
 - sets `preferredNotifChannel: "notifications_disabled"` so the 60s idle "waiting for input" ping doesn't mark a quiet session as unread
 - turns off unused claude.ai-synced skills in `skillOverrides` (`docs`, `docx`, `pdf`, `pptx`, `xlsx`, `google-workspace`, `import-memory`, `morning`, `built-in-browser`, `computer-use`, `deep-research`). They stay on in the claude.ai app, and a skill you set back to `"on"` stays on
+- sets `autoMemoryEnabled: false` so Claude stops offering to save things to memory and never saves on its own
 
-The rules cover plan-first workflow, git hygiene, tests and lint before commit, short and readable replies (with rules borrowed from ASD-STE100, Simplified Technical English), and memory and Atlassian MCP discipline.
+The rules cover plan-first workflow, git hygiene, tests and lint before commit, short and readable replies (with rules borrowed from ASD-STE100, Simplified Technical English), and Atlassian MCP discipline.
 
 | Hook | Effect |
 |------|--------|

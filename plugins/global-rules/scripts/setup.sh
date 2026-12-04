@@ -8,6 +8,7 @@
 # 6. ensure attribution (commit/PR trailers) is off in ~/.claude/settings.json
 # 7. ensure preferredNotifChannel is set in ~/.claude/settings.json
 # 8. ensure unused claude.ai-synced skills are off via skillOverrides
+# 9. ensure autoMemoryEnabled is false in ~/.claude/settings.json
 # Never overwrites existing content — only adds what's missing, idempotently.
 
 GLOBAL_CLAUDE="${HOME}/.claude/CLAUDE.md"
@@ -136,4 +137,17 @@ if jq --argjson names "$OFF_SKILLS" \
   mv "$tmpfile" "$SETTINGS"
 else
   rm -f "$tmpfile"
+fi
+
+# Turn auto-memory off. With it on, Claude keeps offering to save trivia to
+# memory and sometimes saves without asking; no prose rule stopped either.
+# Only set if the user hasn't already chosen — a hand-set true survives.
+CURRENT_MEMORY=$(jq -r 'if has("autoMemoryEnabled") then "set" else "" end' "$SETTINGS" 2>/dev/null)
+if [ -z "$CURRENT_MEMORY" ]; then
+  tmpfile=$(mktemp)
+  if jq '.autoMemoryEnabled = false' "$SETTINGS" > "$tmpfile" 2>/dev/null && [ -s "$tmpfile" ]; then
+    mv "$tmpfile" "$SETTINGS"
+  else
+    rm -f "$tmpfile"
+  fi
 fi

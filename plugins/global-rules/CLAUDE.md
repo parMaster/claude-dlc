@@ -22,10 +22,6 @@
 
 **Dependency source lookup** — to read a dependency's actual source (verifying behavior, checking a function body, etc.), check `./vendor/<module-path>` in the current repo FIRST. Only fall back to `go env GOMODCACHE` if the repo has no `vendor/` dir or the package isn't vendored there — these repos are vendored essentially 100% of the time.
 
-## Auto-Memory Discipline
-- Consider a memory only when it (1) isn't already recorded elsewhere — code, CLAUDE.md, git history — and (2) would matter in a future session on unrelated work. Otherwise say nothing about memory.
-- Propose the content and ask before any write to `~/.claude/projects/*/memory/`, unless the user explicitly says to save it to memory.
-
 ## Response Brevity
 - **Answer first.** The first sentence is the answer or the decision. Reasons come after it, never before.
 - **Size to the question.** A simple question gets at most 4 sentences and no headings.
