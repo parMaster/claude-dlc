@@ -14,9 +14,9 @@ Open a draft PR with a structured title and plan-based description.
 2. Otherwise check `docs/plans/completed/` — most recently modified `.md` file
 3. Otherwise check `docs/plans/` — most recently modified `.md` file (excluding `completed/` and `wbs-*.md`)
 
-Read the plan file. Use its **Goal** line, Intent, Decisions and Definition of Done for the description.
+Read the plan file. Its **Goal** line and Intent feed **What**. Its Decisions and Traps can hold **Heads up** items: a dependency, an ordering or a step left for later.
 
-The plan doesn't list files, so take the changes from the branch itself: find the base with `git merge-base HEAD origin/main` (or the repo's default branch), then read `git diff --stat <base>...HEAD` and `git log --oneline <base>..HEAD`.
+Also read `git log --oneline <base>..HEAD`, where `<base>` is `git merge-base HEAD origin/main` (or the repo's default branch). The commits show what is done and what isn't.
 
 ## Step 2: Check for existing PR
 
@@ -24,7 +24,7 @@ The plan doesn't list files, so take the changes from the branch itself: find th
 gh pr view --json url,title,number,body 2>/dev/null
 ```
 
-**If a PR already exists** — skip Steps 3–5 entirely and go straight to Step 6 (amend flow). The title and ticket were already set when the PR was created.
+**If a PR already exists** — skip Steps 3–5 and go to Step 6. The title and ticket were already set when the PR was created.
 
 **If no PR exists** — continue to Step 3.
 
@@ -114,36 +114,55 @@ Format: `type: TICKET-ID - ticket title`
 - With ticket: `feat: PROJ-1234 - Add user authentication`
 - Without ticket: `feat: Add user authentication`
 
-## Step 6: Generate PR description (new PR only)
+## Step 6: Draft and confirm Heads up
 
-From the plan file, write a description following writing-style principles — direct, brief, no AI-speak:
+Heads up holds only what a reader must act on or wait for:
+- **Dependencies** — another PR, branch or repo that must merge or deploy first, in order. A base branch that isn't the default branch counts.
+- **Not done yet** — work left for later in this branch or in a connected branch or repo.
 
-```markdown
-## What
+Nothing else goes there. Not a summary of the change, not test results, not risks with no action.
 
-[1-2 sentences from the plan's Goal and Intent — what was built and why. Start directly, no "This PR implements..."]
+Draft the items from the plan, the commits and the conversation. Then ask once, with the draft in the question text:
 
-## Changes
-
-[bullet list of key changes from the branch diff, with the why from the plan's Decisions — meaningful level, not every file]
-- `path/to/file` — what changed and why
-- ...
-
-## Testing
-
-[how it's proven — from the plan's Definition of Done proofs. Include exact commands.]
+```json
+{
+  "questions": [{
+    "question": "Heads up items:\n- <item>\n- <item>\nAnything to add or change?",
+    "header": "Heads up",
+    "options": [
+      {"label": "Looks right", "description": "Use these items"},
+      {"label": "No Heads up", "description": "Leave the section out"}
+    ],
+    "multiSelect": false
+  }]
+}
 ```
 
-Rules:
-- No "This PR...", "This change...", "This commit..." — start sentences directly
-- No "comprehensive", "robust", "leverage", "utilize" — use plain words
-- No "In order to" — just "To"
-- Include exact file paths or function names where they add context
-- Bullet points for changes, not prose
+With no drafted items, ask the same question with "None found" in place of the list. The user types additions or fixes through "Other".
 
-## Step 7: Create or update the PR
+## Step 7: Write the description
 
-**If no PR exists** — create it using the title from Step 5 and description from Step 6:
+Follow writing-style principles: direct, brief, no AI-speak.
+
+```markdown
+## Heads up
+
+- [one action or dependency per line, in the order to do them]
+
+## What
+
+[1-2 short paragraphs from the plan's Goal and Intent: the idea and why. Start directly, no "This PR implements..."]
+```
+
+- Leave out **Heads up** when it has no items.
+- Add a `## Deploy` section after What only when the deploy needs several ordered steps beyond the usual pipeline. One step before deploy is a Heads up item, not a section.
+- No file-by-file changes and no testing section. The code and the plan in the commit already hold them, and a list of them goes stale with the next commit.
+- No plan link.
+- No "This PR...", "This change...", "comprehensive", "robust", "leverage", "utilize", "In order to".
+
+## Step 8: Create or update the PR
+
+**If no PR exists** — create it with the title from Step 5 and the description from Step 7:
 
 ```bash
 gh pr create --draft --title "type: TICKET-ID - title" --body "$(cat <<'EOF'
@@ -152,16 +171,12 @@ EOF
 )"
 ```
 
-**If a PR already exists** — amend the description rather than replacing it:
+**If a PR already exists** — amend the description from Step 2:
 
-1. Read the current PR body from the `gh pr view` output in Step 2
-2. Read the new plan file (already done in Step 1)
-3. Determine what the current description is missing or what has changed:
-   - Are there changes in the branch diff not yet reflected in the `## Changes` section?
-   - Are there new Definition of Done proofs not yet in `## Testing`?
-   - Are there new files or components involved?
-4. Compose an amended body that incorporates the additions — keep what's already there, add or update only what's new. Do not rewrite sections that are still accurate.
-5. Update the PR:
+1. **Heads up** — drop the items that are done and add the new ones from Step 6.
+2. **What** — rewrite it only if the intent changed.
+3. An old body with `## Changes` or `## Testing` sections: remove them.
+4. Update the PR:
 
 ```bash
 gh pr edit --body "$(cat <<'EOF'

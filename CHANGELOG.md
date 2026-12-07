@@ -4,6 +4,16 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## planning 3.8.0 - 2026-12-07
+
+The `pr` skill writes a description with only two sections. **Heads up**
+comes first and lists dependencies and work not done yet. The skill
+confirms its items with you. **What** gives the idea and why. The
+`Changes` and `Testing` sections are gone, because a file list went stale
+with the next commit and buried the items that need action. A `Deploy`
+section appears only for a deploy with several ordered steps. Amending a
+PR updates Heads up and drops the old sections.
+
 ## planning 3.7.3 - 2026-12-04
 
 The oversight WBS template writes iteration fields and header fields as
