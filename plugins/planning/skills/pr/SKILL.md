@@ -1,16 +1,16 @@
 ---
 name: pr
-description: Open a draft PR for the current feature. Composes title from ticket ID/type convention and generates description from the plan file. Activates only when the user asks: "open a PR", "create a draft PR", "open draft PR". Never offer it unprompted after implementation.
+description: Open a ready-for-review PR for the current feature, or a draft PR when asked for one. Composes title from ticket ID/type convention and generates description from the plan file. Activates only when the user asks: "open a PR", "create a PR", "create a draft PR", "open draft PR". Never offer it unprompted after implementation.
 allowed-tools: Read, Bash, AskUserQuestion
 ---
 
-# Draft PR Creation
+# PR Creation
 
-Open a draft PR with a structured title and plan-based description.
+Open a ready-for-review PR with a structured title and plan-based description. Open it as a draft only when the user asks for a draft or `$ARGUMENTS` contains `draft`.
 
 ## Step 1: Find the plan file
 
-1. If `$ARGUMENTS` contains a path, use it
+1. If `$ARGUMENTS` contains a path, use it (ignore a `draft` word next to it)
 2. Otherwise check `docs/plans/completed/` — most recently modified `.md` file
 3. Otherwise check `docs/plans/` — most recently modified `.md` file (excluding `completed/` and `wbs-*.md`)
 
@@ -165,11 +165,13 @@ Follow writing-style principles: direct, brief, no AI-speak.
 **If no PR exists** — create it with the title from Step 5 and the description from Step 7:
 
 ```bash
-gh pr create --draft --title "type: TICKET-ID - title" --body "$(cat <<'EOF'
+gh pr create --title "type: TICKET-ID - title" --body "$(cat <<'EOF'
 [generated description]
 EOF
 )"
 ```
+
+Add `--draft` only when the user asked for a draft.
 
 **If a PR already exists** — amend the description from Step 2:
 

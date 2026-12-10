@@ -4,6 +4,11 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## planning 3.9.0 - 2026-12-10
+
+`pr` opens a PR ready for review by default. It adds `--draft` only when
+the user asks for a draft, such as "open a draft PR" or `/planning:pr draft`.
+
 ## global-rules 2.4.1 - 2026-12-10
 
 `atlassian-caller` gets the Atlassian MCP server's current tool names. The
