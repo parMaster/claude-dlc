@@ -65,7 +65,9 @@ CHARS=$(head -n "$LINE" "$TRANSCRIPT" | tail -n "$WINDOW_LINES" | jq -nR '
 [[ "$CHARS" =~ ^[0-9]+$ ]] || exit 0
 
 if (( CHARS < MIN_BRIEFING_CHARS )); then
-  deny "Before asking, explain this decision in chat as ordinary text, a short paragraph or a list: what the decision is, what each option does and what it changes, and which one you recommend and why. Write it in the user's terms, as what they will see or get, not in names of internal mechanisms they never asked about. Then call AskUserQuestion again with a short question that names the decision. The widget covers about five lines above itself, so the question text still names the decision and carries the one-line reason for your recommendation."
+  # The length goes into the message so a model whose briefing was a bit
+  # short knows why it was denied, instead of retrying the same text.
+  deny "Before asking, explain this decision in chat as ordinary text, a short paragraph or a list: what the decision is, what each option does and what it changes, and which one you recommend and why. Write it in the user's terms, as what they will see or get, not in names of internal mechanisms they never asked about. Then call AskUserQuestion again with a short question that names the decision. The widget covers about five lines above itself, so the question text still names the decision and carries the one-line reason for your recommendation. The chat text right before this call was $CHARS characters; a briefing needs at least $MIN_BRIEFING_CHARS."
 fi
 
 exit 0

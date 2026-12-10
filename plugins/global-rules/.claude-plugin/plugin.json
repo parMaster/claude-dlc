@@ -1,7 +1,7 @@
 {
   "name": "global-rules",
   "description": "Shared global CLAUDE.md rules — plan-first workflow, commit hygiene, git hygiene, response brevity",
-  "version": "2.4.1",
+  "version": "2.4.2",
   "author": {
     "name": "parmaster"
   },

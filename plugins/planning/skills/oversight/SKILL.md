@@ -99,7 +99,8 @@ writing anything down — this is a real decision, not a formality:
       {"label": "No, let me adjust", "description": "Discuss changes before writing anything down"}
     ],
     "multiSelect": false
-  }]
+  }],
+  "metadata": {"source": "oversight"}
 }
 ```
 
@@ -174,7 +175,8 @@ Show the current iteration list with status, then ask:
       {"label": "Done for now", "description": "Stop here — this session stays available to resume later"}
     ],
     "multiSelect": false
-  }]
+  }],
+  "metadata": {"source": "oversight"}
 }
 ```
 
@@ -249,7 +251,8 @@ themselves didn't cover:
       {"label": "Yes, there's housekeeping", "description": "Describe what's needed before closing out"}
     ],
     "multiSelect": false
-  }]
+  }],
+  "metadata": {"source": "oversight"}
 }
 ```
 

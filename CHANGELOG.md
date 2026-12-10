@@ -4,6 +4,20 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## planning 3.9.1 - 2026-12-10
+
+`pr` and `oversight` tag their fixed-option questions with
+`metadata.source`, so the `question-gate` hook lets them through. Before,
+`pr` asked for a briefing before each question and could loop on the
+title question.
+
+## global-rules 2.4.2 - 2026-12-10
+
+The `question-gate` deny message now says how long the chat text before
+the call was and that a briefing needs at least 300 characters. Before, a
+briefing of 200 or so characters was denied with no reason given, and the
+model retried with text just as short.
+
 ## planning 3.9.0 - 2026-12-10
 
 `pr` opens a PR ready for review by default. It adds `--draft` only when

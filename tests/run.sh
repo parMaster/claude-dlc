@@ -463,6 +463,7 @@ assert_not_contains "deny reason never mentions the tag" "metadata" "$result"
 { qg_prompt "go"; qg_text "Now asking about the fruit."; qg_call toolu_q; } > "$QG_DIR/short.jsonl"
 result=$(qg_run "$QG_DIR/short.jsonl" 1)
 assert_contains "denies an untagged question with a short briefing" "$BRIEF_FIRST" "$result"
+assert_contains "deny reason says how short the briefing was" "was 27 characters; a briefing needs at least 300" "$result"
 
 { qg_prompt "go"; qg_text "$LONG"; qg_call toolu_prev; qg_result; qg_call toolu_q; } > "$QG_DIR/stale.jsonl"
 result=$(qg_run "$QG_DIR/stale.jsonl" 1)

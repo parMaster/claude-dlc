@@ -49,7 +49,8 @@ If the branch name contains a pattern like `PROJ-1234`, `ABC-42`, or similar (`[
       {"label": "chore", "description": "Maintenance, refactor, tooling, docs"}
     ],
     "multiSelect": false
-  }]
+  }],
+  "metadata": {"source": "pr"}
 }
 ```
 
@@ -67,7 +68,8 @@ If a ticket ID was detected from the branch, offer it as the first option:
       {"label": "No ticket", "description": "Not linked to a ticket"}
     ],
     "multiSelect": false
-  }]
+  }],
+  "metadata": {"source": "pr"}
 }
 ```
 
@@ -83,7 +85,8 @@ If no ID was detected, offer:
       {"label": "Enter ID", "description": "Type the ticket ID (e.g. PROJ-1234)"}
     ],
     "multiSelect": false
-  }]
+  }],
+  "metadata": {"source": "pr"}
 }
 ```
 
@@ -103,7 +106,8 @@ Suggest the title from the plan's **Goal** line (strip the "Goal:" prefix). Let 
       {"label": "Enter title", "description": "Type a different title"}
     ],
     "multiSelect": false
-  }]
+  }],
+  "metadata": {"source": "pr"}
 }
 ```
 
@@ -134,7 +138,8 @@ Draft the items from the plan, the commits and the conversation. Then ask once, 
       {"label": "No Heads up", "description": "Leave the section out"}
     ],
     "multiSelect": false
-  }]
+  }],
+  "metadata": {"source": "pr"}
 }
 ```
 
