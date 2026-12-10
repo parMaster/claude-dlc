@@ -37,7 +37,7 @@ $ARGUMENTS
 ## Step 3: Choose a runtime
 
 Ask with `AskUserQuestion` — question "Which CLI should the new session run?",
-header "Runtime", single-select, options:
+header "Runtime", single-select, `metadata.source` "spawn-session", options:
 
 - **Claude** (Recommended) — a `claude` process, matching this session
 - **Codex** — a `codex` process (Codex CLI)
@@ -48,7 +48,8 @@ Check the Step 3 answer before asking — do not default to the Claude tier
 list out of habit just because it's the familiar one. Codex gets its own, different question.
 
 **If Claude was chosen**, ask with `AskUserQuestion` — question "Which model
-should the new session use?", header "Model", single-select, options:
+should the new session use?", header "Model", single-select, `metadata.source`
+"spawn-session", options:
 
 - **Inherit** — whatever `claude` launches with by default
 - **Opus** — most capable; complex or subtle work
@@ -58,7 +59,8 @@ should the new session use?", header "Model", single-select, options:
 `MODEL_FLAGS` is `--model <lower-cased label>`, or empty for **Inherit**.
 
 **If Codex was chosen**, ask with `AskUserQuestion` — question "Which model
-should the new Codex session use?", header "Model", single-select, options:
+should the new Codex session use?", header "Model", single-select,
+`metadata.source` "spawn-session", options:
 
 - **Inherit** (Recommended) — no `-m` flag; Codex uses whatever model it's
   configured to use by default

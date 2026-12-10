@@ -61,6 +61,7 @@ idempotently and never clobbers a value the user already set.
 - **Version bump is part of the change** — NEVER make a content change to a plugin without bumping its version and updating `CHANGELOG.md` in the same commit. Do not leave version bumps for a follow-up commit.
 - **Cross-references** — within the same plugin: `/skill-name`. Across plugins: `/plugin-name:skill-name`.
 - **Skill files** — `plugins/<plugin>/skills/<skill-name>/SKILL.md` with YAML frontmatter (`name`, `description`, `allowed-tools`).
+- **Fixed questions in skills** — when a skill spells out an `AskUserQuestion` with fixed options, it sets `metadata.source` to the skill's name. global-rules' `question-gate` hook lets tagged questions through; an untagged one needs a chat briefing before it.
 
 ## Adapting from cc-thingz
 

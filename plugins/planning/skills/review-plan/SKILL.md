@@ -29,7 +29,8 @@ The review's findings come back to this session, the context that wrote the plan
       {"label": "Codex", "description": "A second model family, in the other agterm pane — same checklist"}
     ],
     "multiSelect": false
-  }]
+  }],
+  "metadata": {"source": "review-plan"}
 }
 ```
 

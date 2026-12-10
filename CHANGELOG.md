@@ -4,6 +4,32 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## global-rules 2.4.0 - 2026-12-10
+
+New `question-gate` hook on `AskUserQuestion`. A call with more than one
+question is denied, so each answer arrives before the next question is
+asked. Any other question needs a briefing first: at least 300 characters
+of plain chat text right before the call. The deny message asks for the
+briefing in the user's terms. A question that sets `metadata.source` is a
+skill's fixed-option question and passes without a briefing. If the hook
+can't read the transcript, it allows the question.
+
+## planning 3.8.1 - 2026-12-10
+
+`review-plan` tags its reviewer question with `metadata.source`, so the
+global-rules question gate lets it through without a briefing.
+
+## agterm 2.4.3 - 2026-12-10
+
+`spawn-session` and `handoff` tag their runtime and model questions with
+`metadata.source`, so the global-rules question gate lets them through
+without a briefing.
+
+## brainstorm 1.1.1 - 2026-12-10
+
+`brainstorm` tags its next-step question with `metadata.source`, so the
+global-rules question gate lets it through without a briefing.
+
 ## planning 3.8.0 - 2026-12-07
 
 The `pr` skill writes a description with only two sections. **Heads up**

@@ -32,7 +32,7 @@ finished plan in `docs/plans/` to a running implementation.
 ## Step 2: Choose a runtime
 
 Ask with `AskUserQuestion` — question "Which CLI should the new session run?",
-header "Runtime", single-select, options:
+header "Runtime", single-select, `metadata.source` "handoff", options:
 
 - **Claude** (Recommended) — a `claude` process, matching this session
 - **Codex** — a `codex` process (Codex CLI)
@@ -43,7 +43,8 @@ Check the Step 2 answer before asking — do not default to the Claude tier
 list out of habit just because it's the familiar one. Codex gets its own, different question.
 
 **If Claude was chosen**, ask with `AskUserQuestion` — question "Which model
-should the new session use?", header "Model", single-select, options:
+should the new session use?", header "Model", single-select, `metadata.source`
+"handoff", options:
 
 - **Inherit** — whatever `claude` launches with by default
 - **Opus** — most capable; complex or subtle implementations
@@ -53,7 +54,8 @@ should the new session use?", header "Model", single-select, options:
 `MODEL` is the lower-cased label, or an empty string for **Inherit**.
 
 **If Codex was chosen**, ask with `AskUserQuestion` — question "Which model
-should the new Codex session use?", header "Model", single-select, options:
+should the new Codex session use?", header "Model", single-select,
+`metadata.source` "handoff", options:
 
 - **Inherit** (Recommended) — no `-m` flag; Codex uses whatever model it's
   configured to use by default

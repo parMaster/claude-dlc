@@ -410,6 +410,91 @@ result=$(jq -n '{tool_name:"Bash", tool_input:{command:"echo PROJ-1"}}' | bash "
 assert_eq "ignores other tools" "" "$result"
 
 # ---------------------------------------------------------------------------
+# global-rules/question-gate.sh
+# ---------------------------------------------------------------------------
+
+QUESTION_GATE_SCRIPT="${REPO_ROOT}/plugins/global-rules/scripts/question-gate.sh"
+QG_DIR="$(mktemp -d)"
+
+# Transcript lines, one content block per line like the real transcript.
+qg_prompt()   { jq -nc --arg t "$1" '{type:"user", message:{role:"user", content:$t}}'; }
+qg_result()   { jq -nc '{type:"user", message:{role:"user", content:[{type:"tool_result", tool_use_id:"toolu_prev", content:"ok"}]}}'; }
+qg_text()     { jq -nc --arg t "$1" '{type:"assistant", message:{content:[{type:"text", text:$t}]}}'; }
+qg_thinking() { jq -nc '{type:"assistant", message:{content:[{type:"thinking", thinking:"hmm"}]}}'; }
+qg_record()   { jq -nc '{type:"attachment"}'; }
+qg_call()     { jq -nc --arg id "$1" '{type:"assistant", message:{content:[{type:"tool_use", id:$id, name:"AskUserQuestion", input:{}}]}}'; }
+
+# qg_run <transcript> <question count> [metadata.source]
+qg_run() {
+  jq -n --arg tp "$1" --argjson n "$2" --arg src "${3:-}" '{
+    tool_name: "AskUserQuestion",
+    tool_use_id: "toolu_q",
+    transcript_path: $tp,
+    tool_input: ({questions: [range($n) | {question: "Q?", header: "H", multiSelect: false,
+                  options: [{label: "A", description: "a"}, {label: "B", description: "b"}]}]}
+                 + (if $src == "" then {} else {metadata: {source: $src}} end))
+  }' | bash "$QUESTION_GATE_SCRIPT"
+}
+
+LONG=$(printf 'x%.0s' {1..320})
+HALF=$(printf 'y%.0s' {1..160})
+ONE_PER_CALL="one question per AskUserQuestion call"
+BRIEF_FIRST="explain this decision in chat"
+
+echo "global-rules/question-gate.sh"
+
+{ qg_prompt "go"; qg_text "$LONG"; qg_call toolu_q; } > "$QG_DIR/long.jsonl"
+result=$(qg_run "$QG_DIR/long.jsonl" 2)
+assert_contains "denies two questions in one call" "$ONE_PER_CALL" "$result"
+result=$(qg_run "$QG_DIR/long.jsonl" 2 review-plan)
+assert_contains "denies two questions even when tagged" "$ONE_PER_CALL" "$result"
+
+{ qg_prompt "go"; qg_call toolu_q; } > "$QG_DIR/bare.jsonl"
+result=$(qg_run "$QG_DIR/bare.jsonl" 1 review-plan)
+assert_eq "allows a tagged question with no briefing" "" "$result"
+result=$(qg_run "$QG_DIR/missing.jsonl" 1 review-plan)
+assert_eq "allows a tagged question with no transcript" "" "$result"
+
+result=$(qg_run "$QG_DIR/bare.jsonl" 1)
+assert_contains "denies an untagged question with no briefing" "$BRIEF_FIRST" "$result"
+assert_contains "deny reason asks for the user's terms" "in the user's terms" "$result"
+assert_not_contains "deny reason never mentions the tag" "metadata" "$result"
+
+{ qg_prompt "go"; qg_text "Now asking about the fruit."; qg_call toolu_q; } > "$QG_DIR/short.jsonl"
+result=$(qg_run "$QG_DIR/short.jsonl" 1)
+assert_contains "denies an untagged question with a short briefing" "$BRIEF_FIRST" "$result"
+
+{ qg_prompt "go"; qg_text "$LONG"; qg_call toolu_prev; qg_result; qg_call toolu_q; } > "$QG_DIR/stale.jsonl"
+result=$(qg_run "$QG_DIR/stale.jsonl" 1)
+assert_contains "denies when the long text came before the last tool result" "$BRIEF_FIRST" "$result"
+
+{ qg_prompt "go"; qg_call toolu_q; qg_text "$LONG"; } > "$QG_DIR/after.jsonl"
+result=$(qg_run "$QG_DIR/after.jsonl" 1)
+assert_contains "ignores text written after the call" "$BRIEF_FIRST" "$result"
+
+result=$(qg_run "$QG_DIR/long.jsonl" 1)
+assert_eq "allows an untagged question with a long briefing" "" "$result"
+
+{ qg_prompt "go"; qg_text "$HALF"; qg_thinking; qg_record; qg_text "$HALF"; qg_call toolu_q; } > "$QG_DIR/split.jsonl"
+result=$(qg_run "$QG_DIR/split.jsonl" 1)
+assert_eq "adds up a briefing split by thinking and other records" "" "$result"
+
+{ qg_prompt "go"; qg_text "$LONG"; qg_call toolu_other; qg_call toolu_q; } > "$QG_DIR/parallel.jsonl"
+result=$(qg_run "$QG_DIR/parallel.jsonl" 1)
+assert_eq "allows a briefed question sent next to another tool call" "" "$result"
+
+{ qg_prompt "go"; printf '{"type":"assistant","message":\n'; qg_text "$LONG"; qg_call toolu_q; } > "$QG_DIR/torn.jsonl"
+result=$(qg_run "$QG_DIR/torn.jsonl" 1)
+assert_eq "skips a line that fails to parse" "" "$result"
+
+result=$(qg_run "$QG_DIR/missing.jsonl" 1)
+assert_eq "allows when the transcript is missing" "" "$result"
+
+{ qg_prompt "go"; qg_text "short"; } > "$QG_DIR/never.jsonl"
+result=$(qg_run "$QG_DIR/never.jsonl" 1; echo "exit:$?")
+assert_eq "allows when the call never shows up in the transcript" "exit:0" "$result"
+
+# ---------------------------------------------------------------------------
 # Shared fake agtermctl for agterm/agterm-spawn.sh and
 # agterm/agterm-handoff.sh (agterm-handoff.sh delegates to agterm-spawn.sh
 # internally, so both sections exercise the same agtermctl surface).

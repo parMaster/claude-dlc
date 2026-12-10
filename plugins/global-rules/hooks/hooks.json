@@ -43,6 +43,15 @@
             "command": "bash ${CLAUDE_PLUGIN_ROOT}/scripts/block-comment-refs.sh"
           }
         ]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash ${CLAUDE_PLUGIN_ROOT}/scripts/question-gate.sh"
+          }
+        ]
       }
     ]
   }

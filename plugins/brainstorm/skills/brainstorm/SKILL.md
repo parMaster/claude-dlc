@@ -71,7 +71,8 @@ After design is validated, use AskUserQuestion tool:
       {"label": "Start now", "description": "Begin implementing directly"}
     ],
     "multiSelect": false
-  }]
+  }],
+  "metadata": {"source": "brainstorm"}
 }
 ```
 
