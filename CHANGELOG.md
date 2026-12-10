@@ -4,6 +4,22 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## global-rules 2.5.0 - 2026-12-11
+
+New `block-new-files` hook. It denies the first Write of a new source file
+when the same dir already had files of that kind before the branch started.
+The deny lists those files, and a new test file gets a list of the existing
+tests. The same Write sent again in the session goes through. Files written
+on the branch don't count, so bootstrapping a project or a new package is
+never denied.
+
+## planning 3.10.0 - 2026-12-11
+
+The `plan` template's Constraints section starts with a fixed placement
+rule: new code and tests go into the existing file for the area, and a new
+file is for a new unit. The Wrap-up asks the implementer to check each added
+file against it. The plan still lists no files.
+
 ## planning 3.9.1 - 2026-12-10
 
 `pr` and `oversight` tag their fixed-option questions with

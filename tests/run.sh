@@ -410,6 +410,110 @@ result=$(jq -n '{tool_name:"Bash", tool_input:{command:"echo PROJ-1"}}' | bash "
 assert_eq "ignores other tools" "" "$result"
 
 # ---------------------------------------------------------------------------
+# global-rules/block-new-files.sh
+# ---------------------------------------------------------------------------
+
+BLOCK_NEW_FILES_SCRIPT="${REPO_ROOT}/plugins/global-rules/scripts/block-new-files.sh"
+NF_MARKS="$(mktemp -d)"
+NF_REPO="$(mktemp -d)"
+NF_REPO="$(cd "$NF_REPO" && pwd -P)"
+
+nf_git() { git -C "$NF_REPO" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+
+# nf_write <path> [session] [tool]
+nf_write() {
+  jq -n --arg f "$1" --arg s "${2:-s1}" --arg t "${3:-Write}" \
+    '{tool_name:$t, session_id:$s, tool_input:{file_path:$f, content:"package x\n"}}' \
+    | TMPDIR="$NF_MARKS" bash "$BLOCK_NEW_FILES_SCRIPT"
+}
+
+echo "global-rules/block-new-files.sh"
+
+nf_git init -q -b main
+mkdir -p "$NF_REPO/pkg"
+echo "package pkg" > "$NF_REPO/pkg/a.go"
+echo "package pkg" > "$NF_REPO/pkg/a_test.go"
+echo "x" > "$NF_REPO/pkg/notes.md"
+echo "package main" > "$NF_REPO/main.go"
+echo "pkg/gen_*.go" > "$NF_REPO/.gitignore"
+
+result=$(nf_write "$NF_REPO/pkg/b.go" s0)
+assert_eq "allows anything in a repo with no commits" "" "$result"
+
+nf_git add -A
+nf_git commit -qm base
+nf_git update-ref refs/remotes/origin/main HEAD
+nf_git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+nf_git checkout -qb feature
+
+result=$(nf_write "$NF_REPO/pkg/b.go")
+assert_contains "denies a new file next to files that existed before the branch" '"permissionDecision": "deny"' "$result"
+assert_contains "deny reason lists the existing siblings" "already has: a.go, a_test.go" "$result"
+assert_not_contains "deny reason lists only files of the same kind" "notes.md" "$result"
+assert_contains "deny reason says how to get through" "send the same Write again" "$result"
+
+result=$(nf_write "$NF_REPO/pkg/b.go")
+assert_eq "allows the same path again in the same session" "" "$result"
+
+result=$(nf_write "$NF_REPO/pkg/b.go" s2)
+assert_contains "denies the same path in another session" '"permissionDecision": "deny"' "$result"
+
+result=$(nf_write "$NF_REPO/new.go")
+assert_contains "denies a new file at the repo root" "the repo root already has: main.go" "$result"
+
+result=$(nf_write "$NF_REPO/pkg/b_test.go")
+assert_contains "gives a new test file the test-file message" "is a new test file" "$result"
+assert_contains "test-file message names only the existing tests" "already has tests: a_test.go." "$result"
+
+echo "package pkg" > "$NF_REPO/pkg/c.go"
+result=$(nf_write "$NF_REPO/pkg/c_test.go")
+assert_eq "allows the test of a source file new on the branch" "" "$result"
+
+mkdir -p "$NF_REPO/feat"
+echo "package feat" > "$NF_REPO/feat/x.go"
+nf_git add -A
+nf_git commit -qm "feat on branch"
+result=$(nf_write "$NF_REPO/feat/y.go")
+assert_eq "allows a new file next to files committed on the branch" "" "$result"
+
+mkdir -p "$NF_REPO/fresh"
+echo "package fresh" > "$NF_REPO/fresh/x.go"
+result=$(nf_write "$NF_REPO/fresh/y.go")
+assert_eq "allows a second new file in a dir new on the branch" "" "$result"
+
+result=$(nf_write "$NF_REPO/pkg/a.go")
+assert_eq "allows a Write to an existing file" "" "$result"
+
+result=$(nf_write "$NF_REPO/pkg/more.md")
+assert_eq "allows a new Markdown file" "" "$result"
+
+result=$(nf_write "$NF_REPO/pkg/data.json")
+assert_eq "allows a new JSON file" "" "$result"
+
+result=$(nf_write "$NF_REPO/pkg/gen_x.go")
+assert_eq "allows a git-ignored path" "" "$result"
+
+result=$(nf_write "$NF_REPO/pkg/sub/z.go")
+assert_eq "allows a file in a dir that doesn't exist yet" "" "$result"
+
+NF_OUTSIDE="$(mktemp -d)"
+echo "package x" > "$NF_OUTSIDE/a.go"
+result=$(nf_write "$NF_OUTSIDE/b.go")
+assert_eq "allows a path outside a git repo" "" "$result"
+rm -rf "$NF_OUTSIDE"
+
+result=$(nf_write "$NF_REPO/pkg/e.go" s1 Edit)
+assert_eq "ignores Edit" "" "$result"
+result=$(nf_write "$NF_REPO/pkg/e.go" s1 MultiEdit)
+assert_eq "ignores MultiEdit" "" "$result"
+
+nf_git checkout -q main
+result=$(nf_write "$NF_REPO/pkg/f.go")
+assert_contains "denies on the default branch itself" '"permissionDecision": "deny"' "$result"
+
+rm -rf "$NF_REPO" "$NF_MARKS"
+
+# ---------------------------------------------------------------------------
 # global-rules/question-gate.sh
 # ---------------------------------------------------------------------------
 

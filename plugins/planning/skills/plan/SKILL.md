@@ -87,6 +87,7 @@ The test approach lives in the DoD, not in a separate question:
 
 ## Constraints / out of scope
 
+- New code and tests go into the existing file for the area. A new file is for a new unit (a type, a handler, a package), not for one more function or test case.
 - [what must not break, what this plan deliberately doesn't do]
 
 ## Traps
@@ -109,6 +110,7 @@ The test approach lives in the DoD, not in a separate question:
 
 - [ ] full test suite passes: `<command from Step 0>`
 - [ ] linter passes: `<project linter>`
+- [ ] each added file (`git status --porcelain`, `??` and `A`) is a new unit; move one more function or test that fits an existing file into that file
 - [ ] README.md / CLAUDE.md updated if behavior or patterns changed
 - [ ] move this plan to `docs/plans/completed/` (`mkdir -p docs/plans/completed && mv <plan> docs/plans/completed/`)
 - [ ] single commit: all changes + plan move
@@ -123,6 +125,7 @@ The test approach lives in the DoD, not in a separate question:
 - **No code.** No task-by-task code blocks, no test function bodies, no line numbers. One exception: a short snippet for a single genuinely tricky item (a query, a migration step, a regex) where prose would be ambiguous. A new interface, public signature or endpoint shape that other code will depend on is a decision — state it in Decisions; a signature line is fine, bodies still aren't.
 - **DoD items are outcomes, not steps.** "Expired tokens get 401" is a DoD item; "add a check in middleware.go" is not. Each item names its proof.
 - **Name files and functions only where they carry meaning** — in Traps, or where a decision is about a specific place. Not as a to-do list.
+- **The placement line stays as written.** The first Constraints line in the template goes into every plan unchanged. It is a rule for the implementer, not a decision about files, so the plan still doesn't list them.
 - **No history lessons** — don't narrate how the plan evolved or reference older plans' line numbers. If a prior decision is being reversed, one line in Decisions says so.
 - **Draw what moves.** When the change alters a flow, sequence, state machine or the shape of something (who calls whom, what runs before what), show it as a small plain-text diagram — boxes and arrows, never mermaid, since plans are read in the terminal — as before → after when an existing flow changes. Use a table where the content is a grid: options vs. trade-offs, inputs vs. outcomes, a mapping. Prose carries the why around them and doesn't redescribe what the picture shows.
 - **Progress**: the implementer ticks DoD and Wrap-up boxes as they're done, adds found work as new DoD items prefixed ➕, and marks blockers ⚠️.
