@@ -4,6 +4,17 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## global-rules 2.4.1 - 2026-12-10
+
+`atlassian-caller` gets the Atlassian MCP server's current tool names. The
+old list named tools the server no longer has, such as
+`addCommentToJiraIssue`, so the agent could not post comments or run JQL.
+The list now includes `addOrEditJiraIssueComment`,
+`searchJiraIssuesUsingJql`, `discover`, and the three execute tools. The
+prompt tells the agent to reach anything else through `discover`. It also
+drops the advice to pass `fields` on every read, because the server now
+returns a compact view by default.
+
 ## global-rules 2.4.0 - 2026-12-10
 
 New `question-gate` hook on `AskUserQuestion`. A call with more than one
