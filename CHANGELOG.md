@@ -4,6 +4,13 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## statusline 1.3.0 - 2026-12-11
+
+The status line colors are now configurable. `NO_COLOR` set to a non-empty
+value turns all colors off. `CLAUDE_STATUSLINE_COLORS` overrides single
+segments with SGR codes, like `arrow=32:git=34`. Keys left out keep their
+default, and the default look doesn't change. The README lists the 12 keys.
+
 ## global-rules 2.5.0 - 2026-12-11
 
 New `block-new-files` hook. It denies the first Write of a new source file

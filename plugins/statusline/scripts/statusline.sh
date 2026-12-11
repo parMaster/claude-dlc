@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Claude Code statusLine — based on robbyrussell Oh My Zsh theme
+# The c_*/s_* color variables are read and set by name, which shellcheck can't follow
+# shellcheck disable=SC2034,SC2154
 
 input=$(cat)
 
@@ -23,35 +25,63 @@ elif git_out=$(GIT_OPTIONAL_LOCKS=0 git -C "$cwd" rev-parse --short HEAD 2>/dev/
   git_branch="$git_out"
 fi
 
+# SGR code per segment; CLAUDE_STATUSLINE_COLORS overrides them as "key=sgr:key=sgr"
+c_arrow='1;32' c_dir='0;36' c_git='1;34' c_branch='0;31' c_dirty='0;33' c_sep='2'
+c_model='2' c_ctx='2' c_ctx_warn='0;35' c_cache='2' c_cache_warn='0;33' c_limits='2'
+keys='arrow dir git branch dirty sep model ctx ctx_warn cache cache_warn limits'
+
+# A bad pair is skipped: a wrong color beats a broken status line
+IFS=: read -r -a pairs <<< "${CLAUDE_STATUSLINE_COLORS:-}"
+for pair in "${pairs[@]}"; do
+  case "$pair" in *=*) ;; *) continue ;; esac
+  key=${pair%%=*}
+  val=${pair#*=}
+  case "$val" in *[!0-9\;]*) continue ;; esac
+  case "$key" in
+    arrow | dir | git | branch | dirty | sep | model | ctx | ctx_warn | cache | cache_warn | limits)
+      printf -v "c_$key" '%s' "$val" ;;
+  esac
+done
+
+# s_<key> holds the escape itself; NO_COLOR (non-empty, per no-color.org) blanks every one
+esc=$'\033'
+rst="${esc}[0m"
+[ -n "${NO_COLOR:-}" ] && rst=''
+for key in $keys; do
+  code="c_$key"
+  if [ -n "${NO_COLOR:-}" ]; then
+    printf -v "s_$key" '%s' ''
+  else
+    printf -v "s_$key" '%s[%sm' "$esc" "${!code}"
+  fi
+done
+
 # Build the line
-# Colors: cyan for dir, blue/red for git, yellow for context, dim for model
-printf '\033[1;32m➜\033[0m '
-printf '\033[0;36m%s\033[0m' "$dir"
+printf '%s➜%s ' "$s_arrow" "$rst"
+printf '%s%s%s' "$s_dir" "$dir" "$rst"
 
 if [ -n "$git_branch" ]; then
+  printf ' %sgit:(%s%s%s)%s' "$s_git" "$s_branch" "$git_branch" "$s_git" "$rst"
   git_status=$(GIT_OPTIONAL_LOCKS=0 git -C "$cwd" status --porcelain 2>/dev/null)
   if [ -n "$git_status" ]; then
-    printf ' \033[1;34mgit:(\033[0;31m%s\033[1;34m)\033[0m \033[0;33m✗\033[0m' "$git_branch"
-  else
-    printf ' \033[1;34mgit:(\033[0;31m%s\033[1;34m)\033[0m' "$git_branch"
+    printf ' %s✗%s' "$s_dirty" "$rst"
   fi
 fi
 
 # Dim pipe before each segment after git, so the dim segments don't blur together
-sep() { printf ' \033[2m│\033[0m '; }
+sep() { printf ' %s│%s ' "$s_sep" "$rst"; }
 
 if [ -n "$model" ]; then
-#  sep
-  printf '   \033[2m%s\033[0m' "$model"
+  printf '   %s%s%s' "$s_model" "$model" "$rst"
 fi
 
 if [ -n "$used_pct" ]; then
-  ctx_color='\033[2m'
+  ctx_color=$s_ctx
   if awk -v p="$used_pct" 'BEGIN { exit !(p > 30) }'; then
-    ctx_color='\033[0;35m'
+    ctx_color=$s_ctx_warn
   fi
   sep
-  printf "${ctx_color}ctx %.0f%%\033[0m" "$used_pct"
+  printf '%sctx %.0f%%%s' "$ctx_color" "$used_pct" "$rst"
 fi
 
 # Minutes until the prompt cache goes cold; refreshInterval keeps it ticking while idle
@@ -59,14 +89,14 @@ if [ -n "$cache_expires" ]; then
   cache_left=$((cache_expires - $(date +%s)))
   sep
   if [ "$cache_left" -le 0 ]; then
-    printf '\033[2mcache cold\033[0m'
+    printf '%scache cold%s' "$s_cache" "$rst"
   else
     cache_min=$(((cache_left + 59) / 60))
-    cache_color='\033[2m'
+    cache_color=$s_cache
     if [ "$cache_min" -le 5 ]; then
-      cache_color='\033[0;33m'
+      cache_color=$s_cache_warn
     fi
-    printf "${cache_color}cache %dm\033[0m" "$cache_min"
+    printf '%scache %dm%s' "$cache_color" "$cache_min" "$rst"
   fi
 fi
 
@@ -78,9 +108,9 @@ if [ -n "$session_pct" ] && [ -n "$week_pct" ]; then
   fi
   sep
   if [ -n "$reset_time" ]; then
-    printf '\033[2m%.0f%% (%.0f%%) ↺%s\033[0m' "$session_pct" "$week_pct" "$reset_time"
+    printf '%s%.0f%% (%.0f%%) ↺%s%s' "$s_limits" "$session_pct" "$week_pct" "$reset_time" "$rst"
   else
-    printf '\033[2m%.0f%% (%.0f%%)\033[0m' "$session_pct" "$week_pct"
+    printf '%s%.0f%% (%.0f%%)%s' "$s_limits" "$session_pct" "$week_pct" "$rst"
   fi
 fi
 

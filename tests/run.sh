@@ -119,6 +119,60 @@ result=$(render '{"cwd":"/tmp","model":{"display_name":"Opus 5.5 (1M context)"}}
 assert_contains "keeps the model name" "Opus 5.5" "$result"
 assert_not_contains "drops the context size suffix" "(1M context)" "$result"
 
+# Colors. The repo is dirty, on branch "feat", in a dir named "proj".
+SL_REPO="$(mktemp -d)/proj"
+mkdir -p "$SL_REPO"
+git -C "$SL_REPO" init -q -b feat
+touch "$SL_REPO/dirty"
+E=$'\033'
+SEP="${E}[2m│${E}[0m"
+now=$(date +%s)
+SL_WARN="{\"cwd\":\"$SL_REPO\",\"model\":{\"display_name\":\"Opus 5.5\"},\"context_window\":{\"used_percentage\":50},\"prompt_cache\":{\"expires_at\":$((now + 170))},\"rate_limits\":{\"five_hour\":{\"used_percentage\":33,\"resets_at\":1700000000},\"seven_day\":{\"used_percentage\":53}}}"
+SL_CALM="{\"cwd\":\"$SL_REPO\",\"context_window\":{\"used_percentage\":10},\"prompt_cache\":{\"expires_at\":$((now + 1070))},\"rate_limits\":{\"five_hour\":{\"used_percentage\":33},\"seven_day\":{\"used_percentage\":53}}}"
+SL_COLD="{\"cwd\":\"$SL_REPO\",\"prompt_cache\":{\"expires_at\":$((now - 10))}}"
+
+# render_env <json> [VAR=value...] — runs the script with no color settings from the caller's shell
+render_env() {
+  local json="$1"; shift
+  echo "$json" | env -u NO_COLOR -u CLAUDE_STATUSLINE_COLORS TZ=UTC "$@" bash "$STATUSLINE_RENDER" 2>&1
+}
+
+WARN_DEFAULT="${E}[1;32m➜${E}[0m ${E}[0;36mproj${E}[0m ${E}[1;34mgit:(${E}[0;31mfeat${E}[1;34m)${E}[0m ${E}[0;33m✗${E}[0m   ${E}[2mOpus 5.5${E}[0m ${SEP} ${E}[0;35mctx 50%${E}[0m ${SEP} ${E}[0;33mcache 3m${E}[0m ${SEP} ${E}[2m33% (53%) ↺10:13pm${E}[0m"
+CALM_DEFAULT="${E}[1;32m➜${E}[0m ${E}[0;36mproj${E}[0m ${E}[1;34mgit:(${E}[0;31mfeat${E}[1;34m)${E}[0m ${E}[0;33m✗${E}[0m ${SEP} ${E}[2mctx 10%${E}[0m ${SEP} ${E}[2mcache 18m${E}[0m ${SEP} ${E}[2m33% (53%)${E}[0m"
+
+assert_eq "keeps the default colors in the warn state" "$WARN_DEFAULT" "$(render_env "$SL_WARN")"
+assert_eq "keeps the default colors in the calm state" "$CALM_DEFAULT" "$(render_env "$SL_CALM")"
+assert_contains "keeps the default color of a cold cache" "${E}[2mcache cold${E}[0m" "$(render_env "$SL_COLD")"
+
+result=$(render_env "$SL_WARN" NO_COLOR=1)
+assert_not_contains "NO_COLOR prints no escape codes" "$E" "$result"
+assert_eq "NO_COLOR keeps the text" "$(printf '%s' "$WARN_DEFAULT" | sed "s/${E}\[[0-9;]*m//g")" "$result"
+assert_eq "an empty NO_COLOR keeps the colors" "$WARN_DEFAULT" "$(render_env "$SL_WARN" NO_COLOR=)"
+assert_eq "NO_COLOR wins over CLAUDE_STATUSLINE_COLORS" "$result" "$(render_env "$SL_WARN" NO_COLOR=1 CLAUDE_STATUSLINE_COLORS=arrow=32)"
+
+result=$(render_env "$SL_WARN" CLAUDE_STATUSLINE_COLORS="arrow=32:git=34")
+assert_contains "overrides the arrow color" "${E}[32m➜" "$result"
+assert_contains "overrides the git wrapper color" "${E}[34mgit:(${E}[0;31mfeat${E}[34m)" "$result"
+assert_contains "keeps defaults for keys left out" "${E}[0;36mproj" "$result"
+
+ALL_KEYS="arrow=91:dir=92:git=93:branch=94:dirty=95:sep=96:model=97:ctx=31:ctx_warn=32:cache=33:cache_warn=34:limits=35"
+SEP_ALL="${E}[96m│${E}[0m"
+assert_eq "overrides every key in the warn state" \
+  "${E}[91m➜${E}[0m ${E}[92mproj${E}[0m ${E}[93mgit:(${E}[94mfeat${E}[93m)${E}[0m ${E}[95m✗${E}[0m   ${E}[97mOpus 5.5${E}[0m ${SEP_ALL} ${E}[32mctx 50%${E}[0m ${SEP_ALL} ${E}[34mcache 3m${E}[0m ${SEP_ALL} ${E}[35m33% (53%) ↺10:13pm${E}[0m" \
+  "$(render_env "$SL_WARN" CLAUDE_STATUSLINE_COLORS="$ALL_KEYS")"
+result=$(render_env "$SL_CALM" CLAUDE_STATUSLINE_COLORS="$ALL_KEYS")
+assert_contains "overrides the ctx color" "${E}[31mctx 10%" "$result"
+assert_contains "overrides the cache color" "${E}[33mcache 18m" "$result"
+assert_contains "overrides the cold cache color" "${E}[33mcache cold" "$(render_env "$SL_COLD" CLAUDE_STATUSLINE_COLORS="$ALL_KEYS")"
+
+result=$(render_env "$SL_WARN" CLAUDE_STATUSLINE_COLORS="arrow=")
+assert_contains "an empty value resets the segment to plain" "${E}[m➜${E}[0m" "$result"
+
+result=$(render_env "$SL_WARN" CLAUDE_STATUSLINE_COLORS="foo=1:arrow:arrow=1;3x:arrow=%s:arrow dir=1:=1"; echo "exit:$?")
+assert_eq "ignores bad pairs and keeps the defaults" "${WARN_DEFAULT}"$'\n'"exit:0" "$result"
+
+rm -rf "$(dirname "$SL_REPO")"
+
 # ---------------------------------------------------------------------------
 # global-rules/setup.sh
 # ---------------------------------------------------------------------------
