@@ -64,32 +64,7 @@ Shows: current dir, git branch + dirty state (`✗`), model name, context %, min
 
 After install, run `claude --init-only` once to trigger the setup hook — it writes `statusLine` into `~/.claude/settings.json`, with `refreshInterval: 60` so the cache countdown keeps ticking in an idle session. Then relaunch Claude normally.
 
-**Colors.** Set `NO_COLOR` to any non-empty value to turn all colors off. To change single colors, set `CLAUDE_STATUSLINE_COLORS` to `key=code` pairs joined by `:`. Keys you leave out keep their default. Put either variable in the `env` block of `~/.claude/settings.json`. Don't prefix it to `statusLine.command`, because the setup hook rewrites that command on update.
-
-```json
-{
-  "env": {
-    "CLAUDE_STATUSLINE_COLORS": "arrow=32:git=34"
-  }
-}
-```
-
-| Key | Default | Covers |
-|-----|---------|--------|
-| `arrow` | `1;32` | `➜` |
-| `dir` | `0;36` | directory name |
-| `git` | `1;34` | `git:(` and `)` |
-| `branch` | `0;31` | branch name |
-| `dirty` | `0;33` | `✗` |
-| `sep` | `2` | `│` between segments |
-| `model` | `2` | model name |
-| `ctx` | `2` | `ctx N%` at 30% or below |
-| `ctx_warn` | `0;35` | `ctx N%` above 30% |
-| `cache` | `2` | `cache Nm` and `cache cold` |
-| `cache_warn` | `0;33` | `cache Nm` at 5m or less |
-| `limits` | `2` | usage pair and reset time |
-
-A code is a list of SGR numbers joined by `;`: `0` plain, `1` bold, `2` dim, `3` italic, `4` underline, `30`–`37` black, red, green, yellow, blue, magenta, cyan, white, `90`–`97` their bright versions, `38;5;N` one of 256 colors. So `1;32` is bold green. Many terminals show bold as the bright color. An empty code (`arrow=`) prints the segment plain. The branch sits inside the `git` color, so start its code with `0;` to drop the bold it would inherit. A pair with an unknown key or a code with other characters is ignored.
+Colors are configurable per segment, and `NO_COLOR` turns them off. See [Colors](plugins/statusline/README.md#colors) in the plugin's README.
 
 #### Codex
 

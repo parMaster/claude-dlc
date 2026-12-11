@@ -4,6 +4,12 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## statusline 1.3.1 - 2026-12-11
+
+The color settings moved from the root README into the plugin's own
+`plugins/statusline/README.md`, with a table of SGR codes and three example
+looks. The root README links to it.
+
 ## statusline 1.3.0 - 2026-12-11
 
 The status line colors are now configurable. `NO_COLOR` set to a non-empty
