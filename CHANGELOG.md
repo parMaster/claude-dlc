@@ -4,6 +4,14 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## planning 3.10.1 - 2026-12-14
+
+`/plan` now reports the plan's absolute path. A session started in a subfolder
+or a parent folder can open it directly. The skill also says that
+`docs/plans/` sits at the root of the repo the change touches.
+`/review-plan` uses the path `/plan` reported earlier in the conversation
+before it looks in `docs/plans/`.
+
 ## statusline 1.3.1 - 2026-12-11
 
 The color settings moved from the root README into the plugin's own

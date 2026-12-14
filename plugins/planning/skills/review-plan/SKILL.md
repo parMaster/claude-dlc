@@ -11,8 +11,9 @@ One review pass by a read-only `plan-review` agent. The main session shows the f
 ## Step 0: Find the plan file
 
 1. If `$ARGUMENTS` contains a file path, use it
-2. Otherwise check `docs/plans/` — most recently modified `.md` (excluding `completed/` and `wbs-*.md`)
-3. If multiple plans exist and it's unclear which, list them and ask
+2. Otherwise, if `/plan` created a plan earlier in this conversation, use the absolute path it reported
+3. Otherwise check `docs/plans/` at the repo root — most recently modified `.md` (excluding `completed/` and `wbs-*.md`)
+4. If multiple plans exist and it's unclear which, list them and ask
 
 ## Step 1: Choose the reviewer
 

@@ -8,6 +8,8 @@ allowed-tools: Read, Write, Edit, Glob, Grep, Bash, Skill, AskUserQuestion, Ente
 
 Create a plan in `docs/plans/yyyy-mm-dd-<task-name>.md` that says **what** the change is, **why**, which **decisions** were made, what could **trip up** the implementer, and how we'll **know it's done**. It does not say what code to write — the implementer reads the codebase and picks files, code and test names itself; the compiler, tests and linter keep that honest.
 
+`docs/plans/` is at the root of the repo the change touches (`git -C <dir> rev-parse --show-toplevel`). The session may have started in a subfolder of that repo, or in a parent folder that holds several repos.
+
 The reader is the user, who reads the whole plan and thinks it through — up to about ten minutes — and an implementer (often a fresh session) who is skilled and can explore the code but wasn't in this conversation. A small bug fix may need 20 lines; if a plan grows past ~150, the change is probably too big for one plan — say so and suggest splitting it.
 
 ## Step 0: Parse intent and gather context
@@ -144,7 +146,7 @@ These are the same things `plan-review` checks, so a clean self-review usually m
 
 ## Step 3: Report completion
 
-Tell the user: "created plan: `docs/plans/yyyy-mm-dd-<task-name>.md`" and stop. Don't ask what's next — the user calls `/planning:review-plan`, `/agterm:webrev`, `revdiff:revdiff`, `/agterm:handoff`, or starts implementing when ready.
+Tell the user: "created plan: `/abs/path/to/repo/docs/plans/yyyy-mm-dd-<task-name>.md`" and stop. Always give the absolute path, so it opens from any folder the session started in. Don't ask what's next — the user calls `/planning:review-plan`, `/agterm:webrev`, `revdiff:revdiff`, `/agterm:handoff`, or starts implementing when ready.
 
 ## Key principles
 
