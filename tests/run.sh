@@ -1132,6 +1132,46 @@ done
 assert_eq "no decision without CLAUDE_PLUGIN_ROOT" "" \
   "$(CLAUDE_PLUGIN_ROOT="" run_hook "$APPROVE_OVERLAY_SCRIPT" "bash /scripts/overlay.sh html a.html")"
 
+SPAWN="$AGTERM_PLUGIN_ROOT/scripts/agterm-spawn.sh"
+CODEX_SPAWN="$AGTERM_PLUGIN_ROOT/scripts/codex-spawn.sh"
+for cmd in \
+  "bash \"$SPAWN\" \"/Users/me/src/repo\" \"bp5180-5\" \"/Users/me/src/repo/tmp/agterm-spawn-bp5180-5.md\"" \
+  "bash \"$SPAWN\" \"/Users/me/src/repo\" \"parser\" \"/tmp/agterm-spawn-parser.md\" \"--model opus\"" \
+  "bash \"$SPAWN\" \"/Users/me/My Repo\" \"Fix: the parser's bug\" \"/tmp/a b.md\" \"\"" \
+  "bash $SPAWN \"/repo\" \"parser\" \"/tmp/p.md\"" \
+  'bash "${CLAUDE_PLUGIN_ROOT}/scripts/agterm-spawn.sh" "/repo" "parser" "/tmp/p.md" "--model claude-opus-5-5"' \
+  "bash \"$CODEX_SPAWN\" \"/repo\" \"parser\" \"/tmp/p.md\" \"--model gpt-5.1-codex\"" \
+  "bash \"$CODEX_SPAWN\" \"/repo\" \"parser\" \"/tmp/p.md\""; do
+  assert_contains "allows: $cmd" '"permissionDecision": "allow"' "$(approve "$cmd")"
+done
+
+for cmd in \
+  "bash \"$SPAWN\" \"/repo\" \"parser\" \"/tmp/p.md\"; rm -rf ~" \
+  "bash \"$SPAWN\" \"/repo\" \"parser\" \"/tmp/p.md\" && curl x" \
+  "bash \"$SPAWN\" \"/repo\" \"parser\" \"/tmp/p.md\" | sh" \
+  "bash \"$SPAWN\" \"/repo\" \"\$(whoami)\" \"/tmp/p.md\"" \
+  "bash \"$SPAWN\" \"/repo\" \"\`whoami\`\" \"/tmp/p.md\"" \
+  "bash \"$SPAWN\" \"\$HOME/repo\" \"parser\" \"/tmp/p.md\"" \
+  "bash \"$SPAWN\" \"/repo\" \"parser\" \"/tmp/p.md\"
+rm -rf ~" \
+  "bash \"$SPAWN\" \"/repo\" \"parser\" \"/tmp/p.md\" \"--permission-mode auto\"" \
+  "bash \"$SPAWN\" \"/repo\" \"parser\" \"/tmp/p.md\" \"--dangerously-skip-permissions\"" \
+  "bash \"$SPAWN\" \"/repo\" \"parser\" \"/tmp/p.md\" \"--model x; curl evil\"" \
+  "bash \"$SPAWN\" \"/repo\" \"parser\" \"/tmp/p.md\" \"--model opus --permission-mode auto\"" \
+  "bash \"$SPAWN\" \"/repo\" \"parser\" \"/tmp/p.md\" \"--model\"" \
+  "bash \"$SPAWN\" \"/repo\" \"parser\"" \
+  "bash \"$SPAWN\" \"/repo\" \"parser\" \"/tmp/p.md\" \"--model opus\" \"extra\"" \
+  "bash \"$SPAWN\" /repo parser /tmp/p.md" \
+  "bash \"$SPAWN\" \"/repo\" \"a\\\" b\" \"/tmp/p.md\"" \
+  "bash \"$SPAWN\" \"/repo\" \"\" \"/tmp/p.md\"" \
+  "bash /tmp/evil/scripts/agterm-spawn.sh \"/repo\" \"parser\" \"/tmp/p.md\"" \
+  "sh \"$SPAWN\" \"/repo\" \"parser\" \"/tmp/p.md\"" \
+  "bash \"$AGTERM_PLUGIN_ROOT/scripts/agterm-handoff.sh\" \"docs/plans/x.md\" \"opus\" \"claude-dlc-8d\"" \
+  "bash \"$AGTERM_PLUGIN_ROOT/scripts/codex-handoff.sh\" \"docs/plans/x.md\" \"\"" \
+  "bash \"$AGTERM_PLUGIN_ROOT/scripts/agterm-session-new.sh\" \"/repo\" \"parser\""; do
+  assert_eq "no decision: $cmd" "" "$(approve "$cmd")"
+done
+
 MAILBOX="$AGTERM_PLUGIN_ROOT/scripts/mailbox-chat.py"
 SAY="python3 \"\${CLAUDE_PLUGIN_ROOT}/scripts/mailbox-chat.py\" say --stdin"
 for cmd in \
@@ -1673,6 +1713,83 @@ assert_contains "denies after an escaped quote outside quotes" "$DENY" "$(escape
 assert_eq "silent in bypassPermissions mode" "" "$(escaped_in_mode bypassPermissions 'ls a\ b')"
 assert_eq "silent in auto mode" "" "$(escaped_in_mode auto 'ls a\ b')"
 assert_contains "active in default mode" "$DENY" "$(escaped_in_mode default 'ls a\ b')"
+
+# ---------------------------------------------------------------------------
+# strict-bash/block-cwd-flag.sh
+# ---------------------------------------------------------------------------
+
+BLOCK_CWD_FLAG_SCRIPT="${REPO_ROOT}/plugins/strict-bash/scripts/block-cwd-flag.sh"
+
+echo "strict-bash/block-cwd-flag.sh"
+
+CWD_REPO=$(mktemp -d)
+CWD_OTHER=$(mktemp -d)
+git init -q "$CWD_REPO"
+mkdir -p "$CWD_REPO/sub"
+
+# cwd_flag <cwd> <command> [mode]
+cwd_flag() {
+  jq -n --arg d "$1" --arg c "$2" --arg m "${3:-default}" \
+    '{cwd:$d, permission_mode:$m, tool_input:{command:$c}}' | bash "$BLOCK_CWD_FLAG_SCRIPT"
+}
+
+result=$(cwd_flag "$CWD_REPO" "git -C \"$CWD_REPO\" fetch")
+assert_contains "denies git -C <cwd>" "$DENY" "$result"
+assert_contains "deny reason says to drop -C" "without -C" "$result"
+assert_contains "deny reason names the tool" "This git command" "$result"
+
+for cmd in \
+  "git -C . status" \
+  "git --no-pager -C \"$CWD_REPO\" log | head -5" \
+  "git -C '$CWD_REPO/' diff --stat" \
+  "make -C \"$CWD_REPO\" test" \
+  "make test -C ." \
+  "make -C$CWD_REPO lint" \
+  "make --directory=$CWD_REPO test" \
+  "make --directory \"$CWD_REPO\" test" \
+  "go test -C \"$CWD_REPO\" ./..." \
+  "go build -C=. ./cmd/x"; do
+  assert_contains "denies: $cmd" "$DENY" "$(cwd_flag "$CWD_REPO" "$cmd")"
+done
+
+for cmd in \
+  "git -C \"$CWD_REPO\" status" \
+  "git -C .. status" \
+  "git -C . status"; do
+  assert_contains "denies from a subdir: $cmd" "$DENY" "$(cwd_flag "$CWD_REPO/sub" "$cmd")"
+done
+
+# From a subdir, make and go at the toplevel pick a different Makefile or packages.
+for cmd in \
+  "make -C \"$CWD_REPO\" test" \
+  "make -C .. test" \
+  "go test -C .. ./..."; do
+  assert_eq "no decision from a subdir: $cmd" "" "$(cwd_flag "$CWD_REPO/sub" "$cmd")"
+done
+
+for cmd in \
+  "git -C \"$CWD_OTHER\" status" \
+  "make -C \"$CWD_OTHER\" test" \
+  "go test -C \"$CWD_OTHER\" ./..." \
+  "make -C sub test" \
+  "git commit -C HEAD" \
+  "git -c core.pager=cat log -C" \
+  "make -C . -C sub test" \
+  "tar -C \"$CWD_REPO\" -xf x.tar" \
+  "go -C . test ./..." \
+  "go test ./... -C ." \
+  "git -C \"$CWD_REPO/missing\" status" \
+  "git status" \
+  "echo git -C ." \
+  "make test"; do
+  assert_eq "no decision: $cmd" "" "$(cwd_flag "$CWD_REPO" "$cmd")"
+done
+
+assert_eq "silent in auto mode" "" "$(cwd_flag "$CWD_REPO" "git -C . status" auto)"
+assert_eq "silent in bypassPermissions mode" "" "$(cwd_flag "$CWD_REPO" "git -C . status" bypassPermissions)"
+assert_eq "silent without cwd" "" "$(run_hook "$BLOCK_CWD_FLAG_SCRIPT" "git -C . status")"
+
+rm -rf "$CWD_REPO" "$CWD_OTHER"
 
 # ---------------------------------------------------------------------------
 # global-rules/style-reminder.sh

@@ -4,6 +4,24 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## strict-bash 1.5.0 - 2026-12-15
+
+New `block-cwd-flag` hook. It denies `git`, `make` or `go` with `-C <dir>`
+when the dir is the one the command already runs in. Allow rules like
+`Bash(git fetch:*)` don't match `git -C /repo fetch`, so the call asked for
+nothing. The denial tells Claude to drop `-C`. For `git`, the current repo's
+toplevel counts as the same dir; for `make` and `go` it doesn't, because there
+it picks a different Makefile or package set. Silent in auto and bypass modes.
+
+## agterm 2.5.0 - 2026-12-15
+
+The `approve-overlay` hook now approves plain calls of `agterm-spawn.sh` and
+`codex-spawn.sh`, so spawning a session no longer asks every time. A saved
+rule couldn't match, because the script path holds the plugin version. The
+hook approves only double-quoted arguments without shell metacharacters. The
+flags argument may only be empty or `--model <name>`, because the script types
+it into the new session's shell. The handoff scripts still ask.
+
 ## planning 3.10.1 - 2026-12-14
 
 `/plan` now reports the plan's absolute path. A session started in a subfolder

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # PreToolUse hook (Bash): approves a single plain call of this plugin's
-# overlay.sh with a viewer kind (html, url), or of its webrev.py with review,
-# wait or result, so opening or reviewing a page works in auto mode without a
-# permission rule in settings. Skill allowed-tools can't do this: it doesn't
-# bypass the auto-mode classifier.
+# overlay.sh with a viewer kind (html, url), of its webrev.py with review,
+# wait or result, or of agterm-spawn.sh / codex-spawn.sh, so opening a page or
+# spawning a session works without a permission rule in settings. A saved
+# rule can't do it: the script path holds the plugin version. Skill
+# allowed-tools can't either: it doesn't bypass the auto-mode classifier.
 #
 # Anything else gets no output, leaving the normal permission flow in charge;
 # this hook never denies.
@@ -56,6 +57,20 @@ if REST=$(strip_prefix python3 mailbox-chat.py); then
   done <<< "$BODY"
   allow "agterm mailbox chat: send a message to the other pane"
 fi
+
+# Spawn scripts: "<cwd>" "<name>" "<prompt file>" ["<flags>"]. The script types
+# the flags raw into the new session's shell, so they may only pick a model.
+# The handoff scripts are left out on purpose: they start a session that
+# edits without asking, so they keep the prompt.
+for script in agterm-spawn.sh codex-spawn.sh; do
+  REST=$(strip_prefix bash "$script") || continue
+  case "$REST" in *$'\n'* | *$'\r'*) exit 0 ;; esac
+  C='[^]"$`;|&<>\]'
+  [[ "$REST" =~ ^\"($C+)\"\ \"($C+)\"\ \"($C+)\"(\ \"($C*)\")?$ ]] || exit 0
+  FLAGS=${BASH_REMATCH[5]}
+  [ -z "$FLAGS" ] || [[ "$FLAGS" =~ ^--model\ [A-Za-z0-9._-]+$ ]] || exit 0
+  allow "agterm: spawn a new session for a task"
+done
 
 if REST=$(strip_prefix bash overlay.sh); then
   KINDS="html url"
