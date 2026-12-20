@@ -4,6 +4,12 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## statusline 1.3.2 - 2026-12-20
+
+The status line no longer reads `NO_COLOR`. strict-bash exports `NO_COLOR=1`
+into the session env, and that reached the status line too, so 1.3.0 drew it
+all in grey. `CLAUDE_STATUSLINE_NO_COLOR` now turns the colors off instead.
+
 ## strict-bash 1.5.0 - 2026-12-15
 
 New `block-cwd-flag` hook. It denies `git`, `make` or `go` with `-C <dir>`

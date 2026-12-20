@@ -43,13 +43,14 @@ for pair in "${pairs[@]}"; do
   esac
 done
 
-# s_<key> holds the escape itself; NO_COLOR (non-empty, per no-color.org) blanks every one
+# s_<key> holds the escape itself; a non-empty CLAUDE_STATUSLINE_NO_COLOR blanks every one.
+# Plain NO_COLOR is ignored: strict-bash exports it into the session env, and it reaches this script.
 esc=$'\033'
 rst="${esc}[0m"
-[ -n "${NO_COLOR:-}" ] && rst=''
+[ -n "${CLAUDE_STATUSLINE_NO_COLOR:-}" ] && rst=''
 for key in $keys; do
   code="c_$key"
-  if [ -n "${NO_COLOR:-}" ]; then
+  if [ -n "${CLAUDE_STATUSLINE_NO_COLOR:-}" ]; then
     printf -v "s_$key" '%s' ''
   else
     printf -v "s_$key" '%s[%sm' "$esc" "${!code}"

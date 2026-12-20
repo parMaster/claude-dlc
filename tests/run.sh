@@ -134,7 +134,7 @@ SL_COLD="{\"cwd\":\"$SL_REPO\",\"prompt_cache\":{\"expires_at\":$((now - 10))}}"
 # render_env <json> [VAR=value...] — runs the script with no color settings from the caller's shell
 render_env() {
   local json="$1"; shift
-  echo "$json" | env -u NO_COLOR -u CLAUDE_STATUSLINE_COLORS TZ=UTC "$@" bash "$STATUSLINE_RENDER" 2>&1
+  echo "$json" | env -u NO_COLOR -u CLAUDE_STATUSLINE_NO_COLOR -u CLAUDE_STATUSLINE_COLORS TZ=UTC "$@" bash "$STATUSLINE_RENDER" 2>&1
 }
 
 WARN_DEFAULT="${E}[1;32m➜${E}[0m ${E}[0;36mproj${E}[0m ${E}[1;34mgit:(${E}[0;31mfeat${E}[1;34m)${E}[0m ${E}[0;33m✗${E}[0m   ${E}[2mOpus 5.5${E}[0m ${SEP} ${E}[0;35mctx 50%${E}[0m ${SEP} ${E}[0;33mcache 3m${E}[0m ${SEP} ${E}[2m33% (53%) ↺10:13pm${E}[0m"
@@ -144,11 +144,14 @@ assert_eq "keeps the default colors in the warn state" "$WARN_DEFAULT" "$(render
 assert_eq "keeps the default colors in the calm state" "$CALM_DEFAULT" "$(render_env "$SL_CALM")"
 assert_contains "keeps the default color of a cold cache" "${E}[2mcache cold${E}[0m" "$(render_env "$SL_COLD")"
 
-result=$(render_env "$SL_WARN" NO_COLOR=1)
-assert_not_contains "NO_COLOR prints no escape codes" "$E" "$result"
-assert_eq "NO_COLOR keeps the text" "$(printf '%s' "$WARN_DEFAULT" | sed "s/${E}\[[0-9;]*m//g")" "$result"
-assert_eq "an empty NO_COLOR keeps the colors" "$WARN_DEFAULT" "$(render_env "$SL_WARN" NO_COLOR=)"
-assert_eq "NO_COLOR wins over CLAUDE_STATUSLINE_COLORS" "$result" "$(render_env "$SL_WARN" NO_COLOR=1 CLAUDE_STATUSLINE_COLORS=arrow=32)"
+# strict-bash exports NO_COLOR=1 into the session env, which reaches the status line too
+assert_eq "ignores NO_COLOR" "$WARN_DEFAULT" "$(render_env "$SL_WARN" NO_COLOR=1)"
+
+result=$(render_env "$SL_WARN" CLAUDE_STATUSLINE_NO_COLOR=1)
+assert_not_contains "CLAUDE_STATUSLINE_NO_COLOR prints no escape codes" "$E" "$result"
+assert_eq "CLAUDE_STATUSLINE_NO_COLOR keeps the text" "$(printf '%s' "$WARN_DEFAULT" | sed "s/${E}\[[0-9;]*m//g")" "$result"
+assert_eq "an empty CLAUDE_STATUSLINE_NO_COLOR keeps the colors" "$WARN_DEFAULT" "$(render_env "$SL_WARN" CLAUDE_STATUSLINE_NO_COLOR=)"
+assert_eq "CLAUDE_STATUSLINE_NO_COLOR wins over CLAUDE_STATUSLINE_COLORS" "$result" "$(render_env "$SL_WARN" CLAUDE_STATUSLINE_NO_COLOR=1 CLAUDE_STATUSLINE_COLORS=arrow=32)"
 
 result=$(render_env "$SL_WARN" CLAUDE_STATUSLINE_COLORS="arrow=32:git=34")
 assert_contains "overrides the arrow color" "${E}[32m➜" "$result"
