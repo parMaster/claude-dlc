@@ -47,15 +47,6 @@
             "command": "bash ${CLAUDE_PLUGIN_ROOT}/scripts/block-new-files.sh"
           }
         ]
-      },
-      {
-        "matcher": "AskUserQuestion",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash ${CLAUDE_PLUGIN_ROOT}/scripts/question-gate.sh"
-          }
-        ]
       }
     ]
   }

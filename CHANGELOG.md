@@ -4,6 +4,12 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## global-rules 2.6.0 - 2026-12-21
+
+Removes the `question-gate` hook. It denied every question without 300 characters of chat text before it, so
+a short lead-in got denied again and again, sometimes four times in a row, without making the questions any
+clearer. Skills keep their `metadata.source` tags, which now do nothing.
+
 ## agterm 2.6.2 - 2026-12-21
 
 - webrev has its own README with a screenshot, the feature list, the page keys and the look settings. The root
