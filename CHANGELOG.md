@@ -4,6 +4,11 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## statusline 1.3.3 - 2026-12-20
+
+Reverts 1.3.2. The status line reads `NO_COLOR` again, and
+`CLAUDE_STATUSLINE_NO_COLOR` is gone. The grey status line had another cause.
+
 ## statusline 1.3.2 - 2026-12-20
 
 The status line no longer reads `NO_COLOR`. strict-bash exports `NO_COLOR=1`

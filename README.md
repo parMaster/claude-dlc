@@ -64,7 +64,7 @@ Shows: current dir, git branch + dirty state (`✗`), model name, context %, min
 
 After install, run `claude --init-only` once to trigger the setup hook — it writes `statusLine` into `~/.claude/settings.json`, with `refreshInterval: 60` so the cache countdown keeps ticking in an idle session. Then relaunch Claude normally.
 
-Colors are configurable per segment, and `CLAUDE_STATUSLINE_NO_COLOR` turns them off. See [Colors](plugins/statusline/README.md#colors) in the plugin's README.
+Colors are configurable per segment, and `NO_COLOR` turns them off. See [Colors](plugins/statusline/README.md#colors) in the plugin's README.
 
 #### Codex
 

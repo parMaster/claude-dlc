@@ -4,7 +4,7 @@ Custom Claude Code status line (robbyrussell-style). Install and setup are in th
 
 ## Colors
 
-Set `CLAUDE_STATUSLINE_NO_COLOR` to any non-empty value to turn all colors off. Plain `NO_COLOR` is ignored, because strict-bash sets it for every session. To change single colors, set `CLAUDE_STATUSLINE_COLORS` to `key=code` pairs joined by `:`. Keys you leave out keep their default.
+Set `NO_COLOR` to any non-empty value to turn all colors off. To change single colors, set `CLAUDE_STATUSLINE_COLORS` to `key=code` pairs joined by `:`. Keys you leave out keep their default.
 
 Put either variable in the `env` block of `~/.claude/settings.json`. Don't prefix it to `statusLine.command`, because the setup hook rewrites that command on update.
 
@@ -56,4 +56,4 @@ A code is a list of SGR numbers joined by `;`. So `1;32` is bold green.
 |------|-------|
 | No bold | `"CLAUDE_STATUSLINE_COLORS": "arrow=32:git=34"` |
 | All dim, warnings still in color | `"CLAUDE_STATUSLINE_COLORS": "arrow=2:dir=2:git=2:branch=2:dirty=2"` |
-| No color | `"CLAUDE_STATUSLINE_NO_COLOR": "1"` |
+| No color | `"NO_COLOR": "1"` |
