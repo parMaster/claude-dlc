@@ -173,6 +173,10 @@ tr.slot > td { border: 0 !important; padding: 0 !important; }
 .agent-note.k-change { --kind: var(--done); }
 .agent-note.k-question { font-size: 15px; }
 .agent-note.missing { outline: 2px solid var(--bad); outline-offset: -2px; }
+/* shown only while a refused submit outlines the card, so the way out is next to what blocked it */
+.an-hint { display: none; margin-top: 6px; font-size: 12px; color: var(--bad); }
+.agent-note.missing .an-hint { display: block; }
+.an-hint kbd { font: inherit; padding: 0 4px; border: 1px solid; border-radius: 3px; }
 pre.code .agent-note { margin: 4px 12px; white-space: normal; }
 .an-at { font-size: 12px; color: var(--muted); }
 .an-text { white-space: pre-wrap; margin: 0 -6px; padding: 1px 6px; border-radius: 3px; }
@@ -756,6 +760,13 @@ header button.primary.held .key { display: none; }
       card.appendChild(opts);
     }
     card.appendChild(reply);
+    if (n.kind === 'question') {
+      const hint = document.createElement('div');
+      hint.className = 'an-hint';
+      hint.innerHTML = (n.options.length ? 'Pick an option or type an answer.' : 'Type an answer.') +
+        ' To leave it open, save a file note (<kbd>f</kbd>): the question goes back to Claude as deferred.';
+      card.appendChild(hint);
+    }
     showPicks();
     renderReply();
     openerOf.set(n.id, open);

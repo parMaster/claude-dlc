@@ -550,6 +550,21 @@ class TestReply(unittest.TestCase):
         self.assertEqual(opening[0], "the question")
         self.assertEqual([t for t, _ in replies], ["part one, part two", "second reply"])
 
+    def test_previous_exchange_skips_local_commands(self) -> None:
+        # regression: /plugin and /reload-plugins before /agterm:annotate are typed but get no reply,
+        # so the exchange was the empty one after the last of them
+        path = self.transcript([
+            user("the question"),
+            assistant("m1", "the answer"),
+            user("<command-name>/plugin</command-name>"),
+            user("<local-command-stdout>updated</local-command-stdout>"),
+            user("<command-name>/reload-plugins</command-name>"),
+            user("<command-name>/agterm:annotate</command-name>"),
+        ])
+        opening, replies = webrev.previous_exchange(path)
+        self.assertEqual(opening[0], "the question")
+        self.assertEqual([t for t, _ in replies], ["the answer"])
+
     def test_previous_exchange_needs_two_prompts(self) -> None:
         self.assertEqual(webrev.previous_exchange(self.transcript([user("only"), assistant("m", "x")])), (("", ""), []))
 

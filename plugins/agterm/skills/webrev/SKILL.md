@@ -165,7 +165,7 @@ and keys typed after selecting page text go back to it, while `⌘C` copies the 
 `⌘↵` submits at once when there are no saved notes; with notes it needs a second press within 3 seconds, so
 a habitual extra press after saving cannot send the review; the Submit button sends at once. While a question
 card is open and no file note is saved, Submit shows a red count, and pressing it outlines the open cards and
-moves to the first. A card takes a click on an option, or a typed answer or reply. `Esc` outside
+moves to the first. Each outlined card says how to answer it, or to save a file note to leave it open. A card takes a click on an option, or a typed answer or reply. `Esc` outside
 an editor or list cancels the review, the same as the Cancel button: with notes it asks for a second `Esc`
 or click within 3 seconds before discarding them. `q` submits at once, like the Submit button, and `Q`
 cancels the same way `Esc` does. Saved notes survive a theme change reload of the page, not its closing;

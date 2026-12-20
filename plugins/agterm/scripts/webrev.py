@@ -550,9 +550,14 @@ def previous_exchange(transcript: Path) -> tuple[tuple[str, str], list[tuple[str
                 stamps[key] = record.get("timestamp") or stamps.get(key, "")
     if len(prompts) < 2:
         return ("", ""), []
-    text, stamp, start = prompts[-2]
-    picked = order[start:prompts[-1][2]][-MAX_REPLIES:]
-    return (text, stamp), [("".join(groups[k]).strip(), stamps[k]) for k in picked]
+    # a local slash command such as /plugin is typed but gets no reply, so the exchange opens at the latest
+    # earlier prompt that Claude answered
+    end = prompts[-1][2]
+    for text, stamp, start in reversed(prompts[:-1]):
+        if start < end:
+            picked = order[start:end][-MAX_REPLIES:]
+            return (text, stamp), [("".join(groups[k]).strip(), stamps[k]) for k in picked]
+    return ("", ""), []
 
 
 def demote_headings(body: str) -> list[str]:

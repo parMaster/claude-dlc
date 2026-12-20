@@ -4,6 +4,13 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## agterm 2.6.1 - 2026-12-21
+
+- `webrev.py reply` skips local slash commands such as `/plugin` and `/reload-plugins`. They get no reply, so
+  `/agterm:annotate` run right after one found nothing to annotate.
+- When Submit refuses an open question, the outlined card says how to answer it, or to save a file note to
+  leave it open as deferred.
+
 ## agterm 2.6.0 - 2026-12-21
 
 - New `annotate` skill (`/agterm:annotate`). It opens Claude's last reply on the webrev page, pins the reply's
