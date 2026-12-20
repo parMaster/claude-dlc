@@ -4,6 +4,19 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## agterm 2.6.0 - 2026-12-21
+
+- New `annotate` skill (`/agterm:annotate`). It opens Claude's last reply on the webrev page, pins the reply's
+  questions to the lines they are about, and revises the reply until you submit with nothing left. A
+  `UserPromptSubmit` hook records each pane's transcript path for it (`webrev.py record-transcript`), and
+  `webrev.py reply` extracts the exchange. Adapted from agterm's annotate-claude-replies recipe (MIT, p4elkin).
+- webrev marks what changed since the last review of the same file: a green bar beside changed blocks, a red
+  tick where lines were deleted, a "Changed N" counter, and `c`/`C` to jump between changes.
+- webrev takes `--notes cards.json`: question, remark and change cards pinned to lines, ported from upstream
+  webrev's annotate-document recipe (MIT, Umputun). Questions hold Submit until answered, `u` jumps to the
+  next open one, and the result becomes JSON. A card on blank lines is refused, since that is a miscounted line.
+- `approve-overlay` also approves `webrev.py reply`.
+
 ## statusline 1.3.3 - 2026-12-20
 
 Reverts 1.3.2. The status line reads `NO_COLOR` again, and

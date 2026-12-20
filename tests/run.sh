@@ -1094,7 +1094,9 @@ for cmd in \
   "python3 \"$WEBREV\" review /tmp/webrev-draft-1/draft.txt --fit --title \"commit message: fix(x): y\"" \
   'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/webrev.py" review docs/plans/x.md' \
   "python3 \"$WEBREV\" wait 15A281B4-D6A7-443C-8F87-C32F34CEB605" \
-  "python3 \"$WEBREV\" result 15A281B4-D6A7-443C-8F87-C32F34CEB605"; do
+  "python3 \"$WEBREV\" result 15A281B4-D6A7-443C-8F87-C32F34CEB605" \
+  "python3 \"$WEBREV\" review /tmp/claude-501/s/1/scratchpad/reply-101500.md --title \"Reply: retries\" --notes /tmp/claude-501/s/1/scratchpad/cards.json" \
+  'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/webrev.py" reply /tmp/claude-501/s/1/scratchpad/reply-101500.md'; do
   assert_contains "allows: $cmd" '"permissionDecision": "allow"' "$(approve "$cmd")"
 done
 
@@ -1120,6 +1122,9 @@ rm -rf ~" \
   "python3 \"$WEBREV\" review \"\$(whoami).md\"" \
   "python3 \"$WEBREV\" render a.md /tmp/out.html" \
   "python3 \"$WEBREV\" reviewx a.md" \
+  "python3 \"$WEBREV\" reply \$TMPDIR/reply.md" \
+  "python3 \"$WEBREV\" reply a.md; rm -rf ~" \
+  "python3 \"$WEBREV\" record-transcript" \
   "python3 \"$WEBREV\"" \
   "python3 /tmp/evil/scripts/webrev.py review a.md" \
   "bash \"$WEBREV\" review a.md" \

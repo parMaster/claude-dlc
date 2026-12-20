@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # PreToolUse hook (Bash): approves a single plain call of this plugin's
 # overlay.sh with a viewer kind (html, url), of its webrev.py with review,
-# wait or result, or of agterm-spawn.sh / codex-spawn.sh, so opening a page or
+# wait, result or reply, or of agterm-spawn.sh / codex-spawn.sh, so opening a page or
 # spawning a session works without a permission rule in settings. A saved
 # rule can't do it: the script path holds the plugin version. Skill
 # allowed-tools can't either: it doesn't bypass the auto-mode classifier.
@@ -77,7 +77,7 @@ if REST=$(strip_prefix bash overlay.sh); then
   REASON="agterm overlay viewer (html/url) on the current session"
 elif REST=$(strip_prefix python3 webrev.py); then
   # a bare review opens the newest plan
-  KINDS="review wait result"
+  KINDS="review wait result reply"
   [ "$REST" = review ] && REST="review "
   REASON="agterm webrev review page on the current session"
 else

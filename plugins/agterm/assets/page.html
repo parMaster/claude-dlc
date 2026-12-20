@@ -27,6 +27,7 @@
   --code: color-mix(in srgb, var(--agterm-color-9, #e07a6e) 75%, var(--fg));
   --link: var(--agterm-color-6, #3fb5c0);
   --done: var(--agterm-color-2, #5fb36a);
+  --chg: var(--agterm-color-2, #5fb36a);
   --mono: "JetBrainsMono Nerd Font Mono", "JetBrains Mono", ui-monospace, Menlo, monospace;
   --rail: 64px;
 }
@@ -90,6 +91,14 @@ button.danger { color: var(--bad); }
 .g.cur .add { background: var(--accent); color: var(--bg); }
 .g.noted .add { background: var(--warn); color: var(--bg); }
 .g.noted .add::before { content: "\270E"; }
+/* what changed since the last review: a bar on the rail's edge, a red tick where lines were only deleted */
+.g.chg::after { content: ""; position: absolute; top: 0; bottom: 0; right: -2px; width: 3px; border-radius: 2px; background: var(--chg); }
+.g.del::before, .g.del-end::before {
+  content: ""; position: absolute; right: -2px; width: 14px; height: 3px; border-radius: 2px; background: var(--bad);
+}
+.g.del::before { top: -5px; }
+.g.del-end::before { bottom: -5px; }
+#changes-btn .n { color: var(--chg); font-weight: 700; }
 
 #doc { position: relative; z-index: 1; padding: 16px 32px 24px calc(var(--rail) + 16px); line-height: 1.3; color: var(--text); }
 html:not([data-style="terminal"]) #doc { font-size: 16px; font-weight: 500; line-height: 1.4; }
@@ -153,6 +162,37 @@ pre.code .hljs-strong { font-weight: 700; }
 .editor .row { display: flex; gap: 6px; margin-top: 10px; align-items: center; }
 .editor .row .hint { color: var(--muted); font-size: 12px; margin-left: auto; }
 tr.slot > td { border: 0 !important; padding: 0 !important; }
+/* agent cards: the kind sets the color, questions red, remarks blue, changes green */
+.agent-note {
+  --kind: var(--bad);
+  margin: 4px 0 12px; padding: 8px 12px; border-radius: 4px; cursor: pointer; font-size: 14px;
+  border-left: 3px solid var(--kind); background: color-mix(in srgb, var(--kind) 9%, var(--page));
+}
+.agent-note:hover { background: color-mix(in srgb, var(--kind) 13%, var(--page)); }
+.agent-note.k-remark { --kind: var(--link); }
+.agent-note.k-change { --kind: var(--done); }
+.agent-note.k-question { font-size: 15px; }
+.agent-note.missing { outline: 2px solid var(--bad); outline-offset: -2px; }
+pre.code .agent-note { margin: 4px 12px; white-space: normal; }
+.an-at { font-size: 12px; color: var(--muted); }
+.an-text { white-space: pre-wrap; margin: 0 -6px; padding: 1px 6px; border-radius: 3px; }
+.an-text:focus { outline: none; }
+.an-text:focus-visible { outline: 2px solid var(--kind); outline-offset: 2px; }
+.an-opts { display: grid; grid-template-columns: auto auto 1fr; column-gap: 10px; row-gap: 4px; margin: 6px 0 0; }
+.an-opt { display: contents; cursor: pointer; }
+.an-opt input { accent-color: var(--kind); cursor: inherit; margin: 0.25em 0 0; }
+.an-opt:hover .an-label { color: var(--fg); }
+.an-label { cursor: pointer; }
+.an-desc { color: var(--muted); font-size: 13px; cursor: pointer; }
+.an-rec { display: inline-block; color: var(--muted); font-size: 11px; line-height: 1.4; margin-left: 8px; padding: 0 4px;
+  border: 1px solid; border-radius: 3px; vertical-align: 0.1em; }
+.agent-note .note, .agent-note .editor { margin: 8px 0 0; }
+.agent-note .editor { border-color: var(--kind); cursor: auto; }
+.agent-note .an-reply { background: color-mix(in srgb, var(--fg) 7%, transparent); border-left: 3px solid var(--warn); border-radius: 0 4px 4px 0; }
+header button.primary.held { background: color-mix(in srgb, var(--accent) 25%, var(--bar)); color: var(--fg); }
+header button.primary .open { display: inline-block; min-width: 1.5em; margin-left: 6px; padding: 0 4px; border-radius: 8px;
+  line-height: 16px; font-weight: 700; text-align: center; color: contrast-color(var(--bad)); background: var(--bad); }
+header button.primary.held .key { display: none; }
 #toc { position: fixed; inset: 0; z-index: 20; }
 #toc[hidden] { display: none; }
 .toc-panel {
@@ -225,6 +265,11 @@ tr.slot > td { border: 0 !important; padding: 0 !important; }
 
 [data-style="terminal"] .note { margin: 0 0 1.32em; padding: 0 1ch; color: var(--warn); background: none; border-left: 2px solid var(--warn); }
 [data-style="terminal"] .note:hover { background: color-mix(in srgb, var(--warn) 8%, transparent); }
+[data-style="terminal"] .agent-note { margin: 0 0 1.32em; padding: 0 1ch; border-left-width: 2px; background: none; font-size: 14px; }
+[data-style="terminal"] .agent-note:hover { background: color-mix(in srgb, var(--kind) 8%, transparent); }
+[data-style="terminal"] .agent-note.missing { outline-offset: 0; }
+[data-style="terminal"] :is(.an-at, .an-desc, .an-rec) { font-size: inherit; }
+[data-style="terminal"] header button.primary.held { font-weight: 400; color: var(--bar-fg); background: transparent; }
 [data-style="terminal"] .editor { padding: 0; overflow: hidden; background: var(--page); border-radius: 10px !important; }
 [data-style="terminal"] .editor textarea { min-height: 5.28em; padding: 0.66em 1ch; background: transparent; border: 0; }
 [data-style="terminal"] .editor .row { margin: 0; gap: 1ch; padding: 0; background: color-mix(in srgb, var(--fg) 7%, var(--page)); }
@@ -247,6 +292,7 @@ tr.slot > td { border: 0 !important; padding: 0 !important; }
   <span class="path" id="path"></span>
   <span id="error"></span>
   <span class="spacer"></span>
+  <button type="button" id="changes-btn" hidden>Changed <span class="n">0</span><span class="key">c</span></button>
   <button type="button" id="count">Notes <span class="n">0</span><span class="key">m</span></button>
   <button type="button" id="search-btn">Search<span class="key">/</span></button>
   <button type="button" id="toc-btn">Contents<span class="key">t</span></button>
@@ -427,10 +473,48 @@ tr.slot > td { border: 0 !important; padding: 0 !important; }
     for (const n of [el, b.band, b.g]) n.classList.toggle(cls, on);
   };
 
+  // a block is changed when its source lines overlap a changed range; a deletion marks the block after it
+  const changeStops = (() => {
+    const changed = data.changed || [];
+    const deleted = data.deleted || [];
+    if (!blocks.length || (!changed.length && !deleted.length)) return [];
+    const touched = new Set();
+    for (const el of blocks) {
+      const ls = Number(el.dataset.ls);
+      const le = Number(el.dataset.le);
+      if (changed.some(([a, b]) => a <= le && b >= ls)) { byKey.get(keyOf(el)).g.classList.add('chg'); touched.add(el); }
+    }
+    const cut = new Set();
+    for (const d of deleted) {
+      const el = blocks.find((x) => Number(x.dataset.ls) >= d);
+      if (el) byKey.get(keyOf(el)).g.classList.add('del');
+      else byKey.get(keyOf(blocks[blocks.length - 1])).g.classList.add('del-end');
+      cut.add(el || blocks[blocks.length - 1]);
+    }
+    // a run of changed blocks is one stop, so c moves change by change rather than line by line
+    return blocks.filter((el, i) => cut.has(el) || (touched.has(el) && !touched.has(blocks[i - 1])));
+  })();
+  const changesBtn = document.getElementById('changes-btn');
+  changesBtn.hidden = changeStops.length === 0;
+  changesBtn.querySelector('.n').textContent = changeStops.length;
+  const stepChange = (dir) => {
+    if (!changeStops.length) return;
+    const line = cur ? Number(cur.dataset.ls) : null;
+    let target;
+    if (line === null) target = dir > 0 ? changeStops[0] : changeStops[changeStops.length - 1];
+    else if (dir > 0) target = changeStops.find((el) => Number(el.dataset.ls) > line) || changeStops[0];
+    else target = changeStops.filter((el) => Number(el.dataset.ls) < line).pop() || changeStops[changeStops.length - 1];
+    target.scrollIntoView({block: 'center'});
+    setCur(target, false);
+  };
+  changesBtn.addEventListener('click', () => stepChange(1));
+
   const save = () => {
     try { localStorage.setItem(storeKey, JSON.stringify(Array.from(notes.entries()))); } catch (e) { /* storage is optional */ }
   };
-  const clearSaved = () => { try { localStorage.removeItem(storeKey); } catch (e) { /* storage is optional */ } };
+  const clearSaved = () => {
+    try { for (const k of [storeKey, storeKey + ':answers']) localStorage.removeItem(k); } catch (e) { /* storage is optional */ }
+  };
 
   // places a note or editor right under its block, keeping table markup valid
   const placeAfter = (el, node) => {
@@ -475,45 +559,39 @@ tr.slot > td { border: 0 !important; padding: 0 !important; }
   const closeEditor = () => {
     if (!editing) return;
     editing.host.remove();
-    const key = editing.key;
+    const done = editing.done;
     editing = null;
-    renderNote(key);
+    done();
   };
 
-  // an open note keeps the keyboard until saved or cancelled; opening another would drop its unsaved text
-  const openEditor = (key) => {
+  // one editor serves the user's own notes and the replies on agent cards; a target says where the editor goes
+  // and where its text is stored. An open editor keeps the keyboard until saved or cancelled, since opening
+  // another would drop its unsaved text
+  const openTarget = (target) => {
     if (editing) { editing.ta.focus(); return; }
     disarmSubmit();
     disarmCancel();
-    const old = document.querySelector('[data-note="' + key + '"]');
-    if (old) old.remove();
     const ed = document.createElement('div');
     ed.className = 'editor';
-    ed.innerHTML = '<textarea placeholder="note for this line"></textarea><div class="row">' +
+    ed.innerHTML = '<textarea></textarea><div class="row">' +
       '<button type="button" class="primary" data-act="save">Save</button>' +
       '<button type="button" data-act="cancel">Cancel</button>' +
       '<button type="button" class="danger" data-act="delete">Delete</button>' +
       '<span class="hint">⌘↵ save · esc cancel</span></div>';
     const ta = ed.querySelector('textarea');
-    ta.value = notes.get(key) || '';
-    if (!notes.has(key)) ed.querySelector('[data-act="delete"]').remove();
-    const el = key === 'file' ? null : findBlock(key);
-    const host = el ? placeAfter(el, ed) : document.getElementById('file-slot').appendChild(ed);
-    const commit = () => {
-      const v = ta.value.replace(/\s+$/, '');
-      if (v.trim()) notes.set(key, v); else notes.delete(key);
-      save();
-      updateCount();
-      closeEditor();
-    };
-    editing = {key, host, ta, commit};
+    ta.placeholder = target.placeholder;
+    ta.value = target.value();
+    if (!target.saved()) ed.querySelector('[data-act="delete"]').remove();
+    const host = target.place(ed);
+    const commit = () => { target.store(ta.value.replace(/\s+$/, '')); closeEditor(); };
+    editing = {agent: target.agent, host, ta, commit, counted: target.saved, done: target.done};
     layout();
     ed.addEventListener('click', (ev) => {
       ev.stopPropagation();
       const act = ev.target.dataset && ev.target.dataset.act;
       if (act === 'save') commit();
       if (act === 'cancel') closeEditor();
-      if (act === 'delete') { notes.delete(key); save(); updateCount(); closeEditor(); }
+      if (act === 'delete') { target.store(''); closeEditor(); }
     });
     // stopPropagation keeps the page-level ⌘↵ from submitting the review right after this save closes the editor
     ta.addEventListener('keydown', (ev) => {
@@ -521,11 +599,208 @@ tr.slot > td { border: 0 !important; padding: 0 !important; }
       if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeEditor(); }
     });
     // scrollHeight excludes the textarea borders
-    const fit = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 2 + 'px'; layout(); };
+    const fit = () => {
+      ta.style.height = 'auto';
+      ta.style.height = ta.scrollHeight + 2 + 'px';
+      if (target.draft) target.draft(ta.value);
+      layout();
+    };
     ta.addEventListener('input', fit);
     fit();
     ta.focus();
     ed.scrollIntoView({block: 'nearest'});
+  };
+
+  const openEditor = (key) => openTarget({
+    placeholder: 'note for this line',
+    value: () => notes.get(key) || '',
+    saved: () => notes.has(key),
+    place: (ed) => {
+      const old = document.querySelector('[data-note="' + key + '"]');
+      if (old) old.remove();
+      const el = key === 'file' ? null : findBlock(key);
+      return el ? placeAfter(el, ed) : document.getElementById('file-slot').appendChild(ed);
+    },
+    store: (v) => {
+      if (v.trim()) notes.set(key, v); else notes.delete(key);
+      save();
+      updateCount();
+      // a file note lets open questions go deferred, so it changes what holds the submit
+      if (key === 'file') liftRefusal();
+    },
+    done: () => renderNote(key),
+  });
+
+  // cards the agent pinned to lines: a question needs an answer, a remark or a change takes an optional reply
+  const agentNotes = data.agent_notes || [];
+  const answers = new Map();
+  const answersKey = storeKey + ':answers';
+  const cardOf = new Map();
+  const openerOf = new Map();
+  const spanText = (n) => (n.lines.length ? label(n.lines[0], n.lines[1]) : null);
+  const isAnswer = (a) => !!a.none || a.picks.length > 0 || a.text.trim() !== '';
+  const hasAnswer = (n) => answers.has(n.id) && isAnswer(answers.get(n.id));
+  const unanswered = () => agentNotes.filter((n) => n.kind === 'question' && !hasAnswer(n));
+  // a saved file note lets the review go with questions open; they come back deferred
+  const blocking = () => (notes.has('file') ? [] : unanswered());
+  const saveAnswers = () => {
+    try { localStorage.setItem(answersKey, JSON.stringify(Array.from(answers.entries()))); } catch (e) { /* storage is optional */ }
+  };
+  try {
+    const ids = new Set(agentNotes.map((n) => n.id));
+    for (const [k, v] of JSON.parse(localStorage.getItem(answersKey) || '[]')) if (ids.has(k)) answers.set(k, v);
+  } catch (e) { /* storage is optional */ }
+
+  const buildCard = (n) => {
+    const card = document.createElement('div');
+    card.className = 'agent-note k-' + n.kind;
+    card.dataset.agent = n.id;
+    card.innerHTML = '<div class="an-text" tabindex="0"></div>';
+    const prompt = card.querySelector('.an-text');
+    prompt.textContent = n.text;
+    const get = () => answers.get(n.id) || {picks: [], text: ''};
+    const set = (patch) => {
+      const next = {...get(), ...patch};
+      if (isAnswer(next)) answers.set(n.id, next); else answers.delete(n.id);
+      disarmSubmit();
+      disarmCancel();
+      if (hasAnswer(n)) card.classList.remove('missing');
+      saveAnswers();
+      liftRefusal();
+    };
+    const inputs = [];
+    let noneBox = null;
+    // a typed answer replaces a single pick, so the radios show none while a draft has text
+    const showPicks = (draft = '') => {
+      const picks = n.multi || !draft.trim() ? get().picks : [];
+      for (const i of inputs) i.checked = picks.includes(i.value);
+      if (noneBox) noneBox.checked = !!get().none;
+    };
+    const reply = document.createElement('div');
+    const renderReply = () => {
+      const text = get().text;
+      if (!text) { reply.replaceChildren(); return; }
+      const r = document.createElement('div');
+      r.className = 'note an-reply';
+      r.innerHTML = '<span class="text"></span>';
+      r.querySelector('.text').textContent = text;
+      r.addEventListener('click', () => { if (!String(window.getSelection())) open(); });
+      reply.replaceChildren(r);
+    };
+    const target = {
+      agent: n.id,
+      placeholder: n.kind === 'question' ? 'your answer' : 'reply',
+      value: () => get().text,
+      saved: () => get().text !== '',
+      place: (ed) => { reply.replaceChildren(ed); return ed; },
+      store: (v) => set(n.multi || !v.trim() ? {text: v} : {text: v, picks: []}),
+      draft: (v) => showPicks(v),
+      done: () => { showPicks(); renderReply(); layout(); },
+    };
+    const open = () => {
+      if (editing && editing.agent !== n.id) editing.commit();
+      openTarget(target);
+    };
+    if (n.options.length) {
+      const opts = document.createElement('div');
+      opts.className = 'an-opts';
+      const addRow = (text) => {
+        const row = document.createElement('label');
+        row.className = 'an-opt';
+        row.innerHTML = '<input><span class="an-label"></span><span class="an-desc"></span>';
+        const input = row.querySelector('input');
+        input.type = n.multi ? 'checkbox' : 'radio';
+        input.name = 'agent-' + n.id;
+        row.querySelector('.an-label').textContent = text;
+        input.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' && !ev.metaKey && !ev.ctrlKey && !ev.altKey) { ev.preventDefault(); open(); }
+        });
+        opts.appendChild(row);
+        return {row, input};
+      };
+      for (const o of n.options) {
+        const {row, input} = addRow(o.label);
+        input.value = o.label;
+        inputs.push(input);
+        row.querySelector('.an-desc').textContent = o.description;
+        if (o.recommended) {
+          const tag = document.createElement('span');
+          tag.className = 'an-rec';
+          tag.textContent = 'recommended';
+          row.querySelector('.an-label').appendChild(tag);
+        }
+      }
+      // kept out of inputs, which are the card's own options
+      if (n.multi) noneBox = addRow('none of these').input;
+      // a radio cannot be unchecked natively, so a click on the picked one clears it; a radio picked while
+      // this card's answer is being typed drops that draft, or a later submit would save it over the pick
+      opts.addEventListener('click', (ev) => {
+        const input = ev.target.closest('input');
+        if (!input) return;
+        // macOS WebKit does not focus a radio or checkbox on a mouse click, which leaves Enter with nothing
+        input.focus({preventScroll: true});
+        if (n.multi) {
+          const none = input === noneBox && input.checked;
+          set({none, picks: none ? [] : inputs.filter((i) => i.checked).map((i) => i.value)});
+          showPicks();
+          return;
+        }
+        const drafting = !!editing && editing.agent === n.id;
+        if (drafting) closeEditor();
+        const picked = get().picks;
+        set({picks: !drafting && picked.length === 1 && picked[0] === input.value ? [] : [input.value], text: ''});
+        showPicks();
+        renderReply();
+        layout();
+      });
+      card.appendChild(opts);
+    }
+    card.appendChild(reply);
+    showPicks();
+    renderReply();
+    openerOf.set(n.id, open);
+    prompt.addEventListener('keydown', (ev) => {
+      if (editing) return;
+      if ((ev.key === 'Enter' || ev.key === ' ') && !ev.metaKey && !ev.ctrlKey && !ev.altKey) { ev.preventDefault(); open(); }
+    });
+    // the prompt is left out, since saving on its mousedown can move the card before the click lands
+    card.addEventListener('focusin', (ev) => {
+      if (editing && editing.agent !== n.id && ev.target !== prompt) editing.commit();
+    });
+    card.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (ev.target.closest('.an-opts, .editor, .an-reply') || String(window.getSelection())) return;
+      open();
+    });
+    return card;
+  };
+
+  // a card goes under the first block its lines touch; a file-level card, or one on lines no block covers,
+  // goes at the top with its line
+  for (const n of agentNotes) {
+    const card = buildCard(n);
+    cardOf.set(n.id, card);
+    const el = n.lines.length
+      ? blocks.find((b) => Number(b.dataset.ls) <= n.lines[1] && Number(b.dataset.le) >= n.lines[0])
+      : null;
+    if (el) { placeAfter(el, card); continue; }
+    if (n.lines.length) {
+      const at = document.createElement('div');
+      at.className = 'an-at';
+      at.textContent = 'line ' + spanText(n);
+      card.prepend(at);
+    }
+    document.getElementById('file-slot').before(card);
+  }
+  const nextOpen = () => {
+    const open = unanswered();
+    if (!open.length) return;
+    const cards = open.map((n) => cardOf.get(n.id));
+    const y = (c) => c.getBoundingClientRect().top;
+    const card = cards.find((c) => y(c) > 60) || cards[0];
+    card.scrollIntoView({block: 'center'});
+    const choice = card.querySelector('input');
+    if (choice) choice.focus({preventScroll: true}); else openerOf.get(card.dataset.agent)();
   };
 
   // revdiff output format: "## path:line ( )" for context lines, "## path (file-level)" for file notes
@@ -541,24 +816,73 @@ tr.slot > td { border: 0 !important; padding: 0 !important; }
   };
 
   const showError = (e) => { document.getElementById('error').textContent = String(e && e.message ? e.message : e); };
-  const submit = () => {
-    if (editing) editing.commit();
-    agterm.request('session.overlay.submit', {args: {value: output()}}).then(clearSaved).catch(showError);
+  // with cards the result is json, so a reply can never be read as one of the user's notes
+  const result = () => {
+    const keys = Array.from(notes.keys()).filter((k) => k !== 'file')
+      .sort((a, b) => Number(a.split('-')[0]) - Number(b.split('-')[0]));
+    const own = (notes.has('file') ? ['file'] : []).concat(keys)
+      .map((k) => ({lines: k === 'file' ? null : label(...k.split('-').map(Number)), text: notes.get(k)}));
+    const open = new Set(unanswered());
+    const replies = agentNotes.filter((n) => open.has(n) || hasAnswer(n)).map((n) => {
+      if (open.has(n)) return {id: n.id, lines: spanText(n), picks: [], text: 'no choice yet, see the file note', deferred: true};
+      const a = answers.get(n.id);
+      return {id: n.id, lines: spanText(n), picks: a.picks, text: a.text.replace(/\s+$/, ''), ...(a.none && {none: true})};
+    });
+    return JSON.stringify({path: data.path, notes: own, replies});
   };
-  // ⌘↵ also saves a note, so with saved notes the chord needs a second press within 3s;
-  // a click, q, or ⌘↵ with no saved notes, submits at once
+
   const submitBtn = document.getElementById('submit-btn');
-  const submitLabel = submitBtn.innerHTML;
+  const submitKey = submitBtn.querySelector('.key').outerHTML;
+  // the button carries a red count of the questions that hold the review
+  const restSubmit = () => {
+    const n = blocking().length;
+    submitBtn.classList.toggle('held', n > 0);
+    submitBtn.innerHTML = 'Submit' + (n ? '<span class="open">' + n + '</span>' : '') + submitKey;
+  };
+  let blocked = null;
+  const refuseSubmit = (open) => {
+    for (const n of open) cardOf.get(n.id).classList.add('missing');
+    clearTimeout(blocked);
+    submitBtn.textContent = open.length + ' unanswered';
+    blocked = setTimeout(() => { blocked = null; restSubmit(); }, 3000);
+    const first = cardOf.get(open[0].id);
+    first.scrollIntoView({block: 'center'});
+    const choice = first.querySelector('input');
+    if (choice) choice.focus({preventScroll: true}); else openerOf.get(open[0].id)();
+  };
+  // a refusal's outlines and count must not outlive what blocked the submit
+  const liftRefusal = () => {
+    const open = blocking();
+    if (!open.length) for (const c of document.querySelectorAll('.agent-note.missing')) c.classList.remove('missing');
+    if (!blocked) { if (!submitArmed) restSubmit(); return; }
+    if (open.length) { submitBtn.textContent = open.length + ' unanswered'; return; }
+    clearTimeout(blocked);
+    blocked = null;
+    restSubmit();
+  };
+  const submit = () => {
+    disarmCancel();
+    if (editing) editing.commit();
+    const open = blocking();
+    if (open.length) { refuseSubmit(open); return; }
+    const value = agentNotes.length ? result() : output();
+    agterm.request('session.overlay.submit', {args: {value}}).then(clearSaved).catch(showError);
+  };
+  // ⌘↵ also saves a note, so with saved notes or answers the chord needs a second press within 3s;
+  // a click, q, or ⌘↵ with none saved, submits at once
   let submitArmed = null;
   const disarmSubmit = () => {
     if (!submitArmed) return;
     clearTimeout(submitArmed);
     submitArmed = null;
-    submitBtn.innerHTML = submitLabel;
+    restSubmit();
   };
   const keySubmit = () => {
     disarmCancel();
-    if (submitArmed || !notes.size) { disarmSubmit(); submit(); return; }
+    if (blocking().length) { disarmSubmit(); submit(); return; }
+    if (submitArmed || !(notes.size + agentNotes.filter(hasAnswer).length)) { disarmSubmit(); submit(); return; }
+    clearTimeout(blocked);
+    blocked = null;
     submitBtn.textContent = 'Press ⌘↵ again';
     submitArmed = setTimeout(disarmSubmit, 3000);
   };
@@ -575,8 +899,8 @@ tr.slot > td { border: 0 !important; padding: 0 !important; }
   const cancel = () => {
     disarmSubmit();
     // js dialogs are refused in the overlay, so a second click or esc confirms discarding notes
-    const draft = editing && !notes.has(editing.key) && editing.ta.value.trim() ? 1 : 0;
-    const pending = notes.size + draft;
+    const draft = editing && !editing.counted() && editing.ta.value.trim() ? 1 : 0;
+    const pending = notes.size + draft + agentNotes.filter(hasAnswer).length;
     if (pending && !cancelArmed) {
       cancelBtn.textContent = 'Discard ' + pending + (pending === 1 ? ' note?' : ' notes?');
       cancelBtn.classList.add('danger');
@@ -606,7 +930,7 @@ tr.slot > td { border: 0 !important; padding: 0 !important; }
     if (el) setCur(el, false);
   };
   contentEl.addEventListener('mousemove', (ev) => {
-    follow(ev, ev.target.closest('.note, .editor') ? null : ev.target.closest('[data-ls]'));
+    follow(ev, ev.target.closest('.note, .editor, .agent-note') ? null : ev.target.closest('[data-ls]'));
   });
   gutterEl.addEventListener('mousemove', (ev) => {
     const g = ev.target.closest('.g');
@@ -614,7 +938,7 @@ tr.slot > td { border: 0 !important; padding: 0 !important; }
     follow(ev, b ? b.el : null);
   });
   contentEl.addEventListener('click', (ev) => {
-    if (ev.target.closest('a, .note, .editor')) return;
+    if (ev.target.closest('a, .note, .editor, .agent-note')) return;
     if (String(window.getSelection())) return;
     const el = ev.target.closest('[data-ls]');
     if (!el) return;
@@ -974,6 +1298,8 @@ tr.slot > td { border: 0 !important; padding: 0 !important; }
     if (ev.key === 'm') { ev.preventDefault(); openNotes(); }
     if (ev.key === 'n') { ev.preventDefault(); stepNote(1); }
     if (ev.key === 'p') { ev.preventDefault(); stepNote(-1); }
+    if (ev.key === 'u') { ev.preventDefault(); nextOpen(); }
+    if (ev.key === 'c' || ev.key === 'C') { ev.preventDefault(); stepChange(ev.key === 'c' ? 1 : -1); }
     // a held esc auto-repeats, which would arm and confirm the discard in one press
     if (ev.key === 'Escape' || ev.key === 'Q') { ev.preventDefault(); if (!ev.repeat) cancel(); }
     if (ev.key === 'q') { ev.preventDefault(); if (!ev.repeat) { disarmSubmit(); submit(); } }
@@ -985,6 +1311,7 @@ tr.slot > td { border: 0 !important; padding: 0 !important; }
   } catch (e) { /* storage is optional */ }
   for (const k of notes.keys()) renderNote(k);
   updateCount();
+  restSubmit();
   layout();
   if (document.fonts) document.fonts.ready.then(layout);
 })();

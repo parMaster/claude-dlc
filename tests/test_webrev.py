@@ -387,6 +387,218 @@ class TestReview(unittest.TestCase):
                 self.assertEqual(webrev.main(), 0)
             self.assertEqual(m.call_args.args[1], want)
 
+    def test_review_marks_changes_since_last_review(self) -> None:
+        opened = done(0, json.dumps({"result": {"pageID": "P"}}))
+        doc = self.tmp / "a.md"
+        pages = []
+
+        def capture(file: Path, out: Path, *rest: object) -> str:
+            shown = real_render(file, out, *rest)
+            pages.append(doc_data(out.read_text(encoding="utf-8")))
+            return shown
+
+        real_render = webrev.render
+        for body in ("one\ntwo\nthree\n", "one\n2\nthree\nfour\n"):
+            doc.write_text(body, encoding="utf-8")
+            with mock.patch.dict(os.environ, {"AGTERM_SESSION_ID": "S"}), \
+                    mock.patch.object(webrev, "agtermctl", return_value=opened), \
+                    mock.patch.object(webrev, "render", side_effect=capture), \
+                    mock.patch.object(webrev, "wait_outcome", return_value=("dismissed", "")), mock.patch("sys.stderr"):
+                webrev.review(doc, ReviewOptions())
+        self.assertEqual((pages[0]["changed"], pages[0]["deleted"]), ([], []))
+        self.assertEqual(pages[1]["changed"], [[2, 2], [4, 4]])
+
+    def test_review_keeps_snapshot_when_open_fails(self) -> None:
+        doc = self.tmp / "a.md"
+        doc.write_text("x\n", encoding="utf-8")
+        with mock.patch.dict(os.environ, {"AGTERM_SESSION_ID": "S"}), \
+                mock.patch.object(webrev, "agtermctl", return_value=done(1, "", "boom")), mock.patch("sys.stderr"):
+            webrev.review(doc, ReviewOptions())
+        # the user never saw this version, so the next review must not treat it as seen
+        self.assertFalse(webrev.snapshot_path(doc).exists())
+
+
+class TestChanges(unittest.TestCase):
+    def test_changes(self) -> None:
+        cases = [
+            ("a\nb\nc", "a\nb\nc", [], []),
+            ("a\nb\nc", "a\nB\nc", [[2, 2]], []),
+            ("a\nc", "a\nb1\nb2\nc", [[2, 3]], []),
+            ("a\nb\nc", "a\nc", [], [2]),
+            ("a\nb", "a", [], [2]),
+            ("a\nb\nc\nd", "x\nb\nd\ne", [[1, 1], [4, 4]], [3]),
+        ]
+        for old, new, changed, deleted in cases:
+            self.assertEqual(webrev.changes(old, new), (changed, deleted), repr((old, new)))
+
+    def test_render_marks_only_with_previous(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            doc, out = Path(d) / "a.md", Path(d) / "a.html"
+            doc.write_text("a\nb\n", encoding="utf-8")
+            for previous, want in ((None, []), ("a\nb\n", []), ("a\nx\n", [[2, 2]])):
+                webrev.render(doc, out, previous=previous)
+                self.assertEqual(doc_data(out.read_text(encoding="utf-8"))["changed"], want, previous)
+
+
+class TestCards(unittest.TestCase):
+    SOURCE = "# Title\n\nfirst paragraph\n\nsecond paragraph\n"
+
+    def load(self, cards: object) -> list:
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "cards.json"
+            path.write_text(json.dumps(cards), encoding="utf-8")
+            return webrev.load_notes(path, self.SOURCE)
+
+    def test_valid_cards(self) -> None:
+        notes = self.load([
+            {"kind": "question", "lines": "3", "text": "why?", "options": [
+                {"label": "a", "description": "first", "recommended": True}, {"label": "b"}]},
+            {"kind": "question", "lines": "5", "text": "which?", "multi": True, "options": [{"label": "x"}]},
+            {"kind": "remark", "lines": "1-3", "text": "hm"},
+            {"kind": "change", "lines": None, "text": "done"},
+        ])
+        self.assertEqual([n.id for n in notes], ["A1", "A2", "A3", "A4"])
+        self.assertEqual(notes[0].options, [{"label": "a", "description": "first", "recommended": True},
+                                            {"label": "b", "description": ""}])
+        self.assertEqual((notes[1].multi, notes[2].lines, notes[3].lines), (True, [1, 3], []))
+
+    def test_bad_cards_name_the_card(self) -> None:
+        ok = {"kind": "remark", "lines": "3", "text": "x"}
+        cases = [
+            ([], "non-empty JSON array"),
+            ({"kind": "remark"}, "non-empty JSON array"),
+            ([ok, {"kind": "note", "lines": "3", "text": "x"}], "A2: kind must be"),
+            ([{"kind": "remark", "lines": "3"}], "A1: missing text"),
+            ([{"kind": "remark", "lines": "3", "text": " "}], "A1: text must be"),
+            ([{"kind": "remark", "lines": "3", "text": "x", "extra": 1}], "A1: unknown key extra"),
+            ([{"kind": "remark", "lines": "9", "text": "x"}], "A1: lines 9 is outside 1..5"),
+            ([{"kind": "remark", "lines": "3-2", "text": "x"}], "outside"),
+            ([{"kind": "remark", "lines": 3, "text": "x"}], 'A1: lines must be "N"'),
+            ([{"kind": "remark", "lines": "2", "text": "x"}], "A1: lines 2 are blank"),
+            ([{"kind": "remark", "lines": "3", "text": "x", "options": [{"label": "a"}]}], "options need kind question"),
+            ([{"kind": "question", "lines": "3", "text": "x", "options": []}], "options must be a non-empty"),
+            ([{"kind": "question", "lines": "3", "text": "x", "options": [{"label": "a"}, {"label": "a"}]}], "duplicate"),
+            ([{"kind": "question", "lines": "3", "text": "x", "options": [
+                {"label": "a", "recommended": True}, {"label": "b", "recommended": True}]}], "only one option"),
+            ([{"kind": "question", "lines": "3", "text": "x", "options": [{"label": "a", "checked": True}]}], "unknown option key"),
+            ([{"kind": "question", "lines": "3", "text": "x", "multi": True}], "multi needs options"),
+        ]
+        for cards, want in cases:
+            with self.assertRaises(ValueError) as e:
+                self.load(cards)
+            self.assertIn(want, str(e.exception), cards)
+
+    def test_render_carries_cards(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            doc, out, cards = Path(d) / "a.md", Path(d) / "a.html", Path(d) / "c.json"
+            doc.write_text(self.SOURCE, encoding="utf-8")
+            cards.write_text(json.dumps([{"kind": "change", "lines": "3", "text": "</script>"}]), encoding="utf-8")
+            webrev.render(doc, out, notes=cards)
+            data = doc_data(out.read_text(encoding="utf-8"))
+            self.assertEqual(data["agent_notes"], [{"id": "A1", "kind": "change", "text": "</script>",
+                                                    "lines": [3, 3], "options": [], "multi": False}])
+
+    def test_main_passes_notes(self) -> None:
+        with mock.patch.object(sys, "argv", ["webrev.py", "review", "a.md", "--notes", "c.json"]), \
+                mock.patch.object(webrev, "review", return_value=0) as m:
+            self.assertEqual(webrev.main(), 0)
+        self.assertEqual(m.call_args.args[1], ReviewOptions(notes=Path("c.json")))
+
+
+def user(text: object, **extra: object) -> dict:
+    return {"type": "user", "message": {"content": text}, "timestamp": "2026-12-20T10:00:00Z", **extra}
+
+
+def assistant(mid: str, text: str, stamp: str = "2026-12-20T10:01:00Z") -> dict:
+    return {"type": "assistant", "message": {"id": mid, "content": [{"type": "text", "text": text}]}, "timestamp": stamp}
+
+
+class TestReply(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        patcher = mock.patch("tempfile.gettempdir", return_value=tmp.name)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        env = mock.patch.dict(os.environ, {"AGTERM_SESSION_ID": "S", "AGTERM_PANE": "left"}, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+
+    def transcript(self, records: list) -> Path:
+        path = self.tmp / "t.jsonl"
+        path.write_text("\n".join(json.dumps(r) for r in records) + "\nnot json\n", encoding="utf-8")
+        return path
+
+    def test_previous_exchange_skips_what_nobody_typed(self) -> None:
+        path = self.transcript([
+            user("older question"),
+            assistant("m0", "older answer"),
+            user("the question<system-reminder>noise</system-reminder>"),
+            assistant("m1", "part one, "),
+            assistant("m1", "part two"),
+            {"type": "assistant", "message": {"id": "m2", "content": [{"type": "tool_use", "name": "Bash"}]}},
+            user([{"type": "tool_result", "content": "out"}]),
+            user("<task-notification>done</task-notification>"),
+            user("meta", isMeta=True),
+            {**assistant("sub", "subagent text"), "isSidechain": True},
+            assistant("m3", "second reply"),
+            user("<command-message>agterm:annotate</command-message>\n<command-name>/agterm:annotate</command-name>"),
+            assistant("m4", "reply to the annotate prompt"),
+        ])
+        opening, replies = webrev.previous_exchange(path)
+        self.assertEqual(opening[0], "the question")
+        self.assertEqual([t for t, _ in replies], ["part one, part two", "second reply"])
+
+    def test_previous_exchange_needs_two_prompts(self) -> None:
+        self.assertEqual(webrev.previous_exchange(self.transcript([user("only"), assistant("m", "x")])), (("", ""), []))
+
+    def test_previous_exchange_caps_replies(self) -> None:
+        records = [user("q")] + [assistant(f"m{i}", f"r{i}") for i in range(20)] + [user("annotate")]
+        _, replies = webrev.previous_exchange(self.transcript(records))
+        self.assertEqual([t for t, _ in replies], [f"r{i}" for i in range(8, 20)])
+
+    def test_reply_markdown(self) -> None:
+        md = webrev.reply_markdown(("ask", "2026-12-20T10:00:00Z"), [
+            ("# Heading\n\n```sh\n# comment\n```", "2026-12-20T10:01:00Z"), ("plain", "2026-12-20T10:02:00Z")])
+        lines = md.splitlines()
+        self.assertTrue(lines[0].endswith("· what you asked"))
+        self.assertIn("## Heading", lines)
+        self.assertIn("# comment", lines)
+        self.assertEqual([line.split("· ")[1] for line in lines if line.startswith("# ") and "·" in line],
+                         ["what you asked", "reply 1", "reply 2"])
+
+    def test_record_then_reply(self) -> None:
+        path = self.transcript([user("q"), assistant("m", "the answer"), user("annotate")])
+        self.assertEqual(webrev.record_transcript(json.dumps({"transcript_path": str(path)})), 0)
+        out = self.tmp / "reply.md"
+        with mock.patch("sys.stdout"):
+            self.assertEqual(webrev.reply(out), 0)
+        self.assertIn("the answer", out.read_text(encoding="utf-8"))
+
+    def test_record_is_per_pane_and_never_fails(self) -> None:
+        for stdin in ("not json", "[]", "{}", '{"transcript_path": 3}'):
+            self.assertEqual(webrev.record_transcript(stdin), 0)
+        self.assertFalse(webrev.transcript_record().exists())
+        webrev.record_transcript('{"transcript_path": "/a"}')
+        with mock.patch.dict(os.environ, {"AGTERM_PANE": "right"}):
+            self.assertFalse(webrev.transcript_record().exists())
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(webrev.record_transcript('{"transcript_path": "/a"}'), 0)
+
+    def test_reply_errors(self) -> None:
+        out = self.tmp / "reply.md"
+        with mock.patch("sys.stderr") as err:
+            self.assertEqual(webrev.reply(out), 1)
+        self.assertIn("no transcript on record", "".join(c.args[0] for c in err.write.call_args_list))
+        webrev.record_transcript(json.dumps({"transcript_path": str(self.tmp / "gone.jsonl")}))
+        with mock.patch("sys.stderr"):
+            self.assertEqual(webrev.reply(out), 1)
+        webrev.record_transcript(json.dumps({"transcript_path": str(self.transcript([user("only")]))}))
+        with mock.patch("sys.stderr"):
+            self.assertEqual(webrev.reply(out), 1)
+        self.assertFalse(out.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
