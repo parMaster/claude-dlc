@@ -24,7 +24,7 @@ it step aside and prompt. Never run it in the background: Claude Code's status h
 blinking blocked status the page sets.
 
 The script prints `webrev: page <page-id>` and `webrev: backup <path>` on stderr, then waits for the
-user. The page opens at 95% of the session. Options, placed after the file:
+user. Options, placed after the file:
 
 - `--fit` for a short draft (a commit message, a comment, a short PR body): the panel is sized to the
   text. If it fails because the session is presented from another Mac (`--width/--height are not
@@ -36,12 +36,7 @@ user. The page opens at 95% of the session. Options, placed after the file:
 - `--notes <cards.json>` pins Claude's own cards to lines: questions for the user, remarks, and notes on what
   changed. See Cards.
 
-A review marks what changed since the last review of the same path: a green bar beside each changed block, a
-red tick where lines were only deleted, and a "Changed N" counter. The first review of a path marks nothing.
-
-`WEBREV_STYLE=terminal` in the environment switches to a flat terminal-like look; any other value is an
-error. `WEBREV_BACKGROUND` and `WEBREV_FOREGROUND` (`#rrggbb`) replace the theme's page colors; anything
-else is an error.
+The page marks what changed since the last review of the same path, so keep one path across rounds.
 
 ## Result
 
@@ -150,23 +145,4 @@ notes, or a commit message.
      same file (`--body-file`, `-F`), so the text that goes out is the text that was reviewed.
 6. Any edit after the clean review, the user's or yours, sends the draft back to step 2.
 
-## Page controls
-
-The left rail shows each block's first source line; hovering a block shows a `+` there, and an
-annotated block keeps an amber `✎`. Click a block, code line or its `+` to annotate it; click a note
-to edit or delete it. `j`/`k` move, Page Up/Down and Home/End scroll and move with the view, `Enter` or `a`
-annotates the current block, `f` or `A` opens the file note, `t` (or Contents) opens a heading list for
-markdown with fuzzy search (arrows or Ctrl-n/p move, Enter jumps, Esc closes), `m` (or the Notes button)
-opens the same list for the notes, `/` (or Search) opens it as a text search that lists every block
-containing the typed text, ignoring case, with a snippet around the first match; Enter jumps there and
-highlights every match, `]`/`[` step to the next and previous one, and `Esc` clears the search, `n`/`p` jump to the next and previous note, `c`/`C` (or the Changed button) jump to the next and previous change, `u` jumps to the next open question card, `⌘↵` saves a note, `Esc`
-closes the editor. An open editor keeps its text and the keyboard until saved or closed: a click elsewhere
-and keys typed after selecting page text go back to it, while `⌘C` copies the selection. Outside an editor
-`⌘↵` submits at once when there are no saved notes; with notes it needs a second press within 3 seconds, so
-a habitual extra press after saving cannot send the review; the Submit button sends at once. While a question
-card is open and no file note is saved, Submit shows a red count, and pressing it outlines the open cards and
-moves to the first. Each outlined card says how to answer it, or to save a file note to leave it open. A card takes a click on an option, or a typed answer or reply. `Esc` outside
-an editor or list cancels the review, the same as the Cancel button: with notes it asks for a second `Esc`
-or click within 3 seconds before discarding them. `q` submits at once, like the Submit button, and `Q`
-cancels the same way `Esc` does. Saved notes survive a theme change reload of the page, not its closing;
-text still open in an editor does not.
+When the user asks how to use the page, its keys and controls are in `README.md` beside this file.

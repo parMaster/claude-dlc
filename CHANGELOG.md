@@ -4,6 +4,13 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## agterm 2.6.2 - 2026-12-21
+
+- webrev has its own README with a screenshot, the feature list, the page keys and the look settings. The root
+  README links to it.
+- webrev's `SKILL.md` drops what Claude never acts on: the page controls, the look of the change marks and the
+  look settings. That saves context on every review.
+
 ## agterm 2.6.1 - 2026-12-21
 
 - `webrev.py reply` skips local slash commands such as `/plugin` and `/reload-plugins`. They get no reply, so

@@ -7,7 +7,7 @@ allowed-tools: Bash, Read, Write, Edit
 # annotate
 
 Requires agterm (`AGTERM_SESSION_ID` set). Outside agterm, say so and stop. The page itself is webrev's, so
-its launch rules, result codes, page controls and recovery after a timeout all apply as `/webrev` describes.
+its launch rules, result codes and recovery after a timeout all apply as `/webrev` describes.
 
 ## 1. Extract the reply
 
