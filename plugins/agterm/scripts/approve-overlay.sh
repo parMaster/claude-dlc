@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # PreToolUse hook (Bash): approves a single plain call of this plugin's
 # overlay.sh with a viewer kind (html, url), of its webrev.py with review,
-# wait, result or reply, or of agterm-spawn.sh / codex-spawn.sh, so opening a page or
-# spawning a session works without a permission rule in settings. A saved
+# wait, result or reply, of limits-panel.py setup, or of agterm-spawn.sh / codex-spawn.sh, so
+# opening a page or spawning a session works without a permission rule in settings. A saved
 # rule can't do it: the script path holds the plugin version. Skill
 # allowed-tools can't either: it doesn't bypass the auto-mode classifier.
 #
@@ -56,6 +56,12 @@ if REST=$(strip_prefix python3 mailbox-chat.py); then
     [ "$line" = "$TAG" ] && exit 0
   done <<< "$BODY"
   allow "agterm mailbox chat: send a message to the other pane"
+fi
+
+# limits-panel.py: only the bare `setup`, which writes the panel's own files and opens it
+if REST=$(strip_prefix python3 limits-panel.py); then
+  [ "$REST" = setup ] && allow "agterm limits panel: set up and open it in the sidebar"
+  exit 0
 fi
 
 # Spawn scripts: "<cwd>" "<name>" "<prompt file>" ["<flags>"]. The script types

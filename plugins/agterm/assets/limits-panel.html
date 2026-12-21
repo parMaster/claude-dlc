@@ -1,0 +1,208 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Limits</title>
+<style>
+  body {
+    margin: 0;
+    padding: 6px 10px 8px;
+    background: transparent;
+    color: var(--agterm-foreground, CanvasText);
+    font: 12px/1.35 -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-user-select: none;
+    cursor: default;
+  }
+  .page {
+    --ok: var(--agterm-color-2, #8ec07c);
+    --warn: var(--agterm-color-3, #e5c07b);
+    --bad: var(--agterm-color-1, #e06c75);
+    --dim: color-mix(in srgb, var(--agterm-foreground, CanvasText) 55%, transparent);
+    --track: color-mix(in srgb, var(--agterm-foreground, CanvasText) 14%, transparent);
+    --rule: color-mix(in srgb, var(--agterm-foreground, CanvasText) 14%, transparent);
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: auto 1fr 3.2em 2.6em 3.4em;
+    column-gap: 7px;
+    row-gap: 4px;
+    align-items: center;
+  }
+  .head {
+    font-size: 10px;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--dim);
+  }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 7em; }
+  .bar { position: relative; height: 6px; }
+  .bar .t { position: absolute; inset: 0; border-radius: 3px; background: var(--track); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--ok); }
+  /* six day marks: the week from reset to reset in 7 parts */
+  .bar .t::after {
+    content: ""; position: absolute; inset: 0;
+    background: repeating-linear-gradient(to right,
+      transparent 0 calc(100% / 7 - 1px),
+      color-mix(in srgb, var(--agterm-background, Canvas) 70%, transparent) calc(100% / 7 - 1px) calc(100% / 7));
+  }
+  /* now: how much of the week has passed */
+  .bar b {
+    position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; border-radius: 1px;
+    background: color-mix(in srgb, var(--agterm-foreground, CanvasText) 75%, transparent);
+  }
+  .warn .bar i { background: var(--warn); }
+  .bad .bar i { background: var(--bad); }
+  .five { color: var(--dim); }
+  .five.warn { color: var(--warn); }
+  .five.bad { color: var(--bad); }
+  .stale, .stale .five { color: var(--dim); }
+  .stale .bar i { opacity: .45; }
+  .row { display: contents; }
+  .empty { grid-column: 1 / -1; color: var(--dim); }
+  hr { border: 0; border-top: 1px solid var(--rule); margin: 7px 0 5px; }
+  .attn { display: grid; grid-template-columns: 1fr auto; row-gap: 3px; }
+  .go {
+    all: unset; display: contents; cursor: pointer;
+  }
+  .go:hover span:first-child { text-decoration: underline; }
+  .count { font-variant-numeric: tabular-nums; text-align: right; }
+  .count.hot { color: var(--bad); font-weight: 600; }
+  .count.zero { color: var(--dim); }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="grid" id="limits">
+    <span class="head">Weekly</span><span></span>
+    <span class="head num">7d</span><span class="head num">5h</span><span class="head num">resets</span>
+  </div>
+
+  <hr>
+
+  <div class="attn">
+    <span class="head">Needs you</span><span class="head num" id="updated" title="when the limits were last collected"></span>
+    <button type="button" class="go" title="go to the next session that needs you"
+            data-agterm="session.go" data-agterm-args='{"to":"next-attention"}'>
+      <span>Blocked</span><span class="count zero" id="blocked">–</span>
+    </button>
+    <button type="button" class="go" title="go to the next session that needs you"
+            data-agterm="session.go" data-agterm-args='{"to":"next-attention"}'>
+      <span>Done, not seen</span><span class="count zero" id="completed">–</span>
+    </button>
+  </div>
+</div>
+
+<script src="limits.js"></script>
+<script>
+"use strict";
+const DAY = 86400, WEEK = 7 * DAY, STALE_AFTER = 3600;
+const DATA_EVERY_MS = 30000, ATTENTION_EVERY_MS = 5000;
+
+const level = p => (p >= 90 ? "bad" : p >= 70 ? "warn" : "");
+const clock = t => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+function until(sec) {
+  const d = Math.floor(sec / DAY), h = Math.floor((sec % DAY) / 3600), m = Math.floor((sec % 3600) / 60);
+  return d ? `${d}d${h}h` : h ? `${h}h${m}m` : `${m}m`;
+}
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+// A window whose reset has passed is a fresh one: 0% used, end unknown until the next report.
+function live(win, now) {
+  if (!win) return null;
+  return win.resets_at > now ? win : { pct: 0, resets_at: null };
+}
+
+function row(r, now) {
+  const week = live(r.week, now), five = live(r.five, now);
+  const stale = now - r.updated_at > STALE_AFTER;
+  const line = el("div", ["row", week ? level(week.pct) : "", stale ? "stale" : ""].join(" ").trim());
+  line.title = (stale ? "last report " : "updated ") + clock(r.updated_at);
+
+  line.append(el("span", "label", r.label));
+
+  const bar = el("div", "bar"), track = el("div", "t"), fill = el("i");
+  fill.style.width = `${Math.min(100, week ? week.pct : 0)}%`;
+  track.append(fill);
+  bar.append(track);
+  if (week && week.resets_at) {
+    const gone = 1 - (week.resets_at - now) / WEEK;
+    const now_mark = el("b");
+    now_mark.style.left = `${Math.max(0, Math.min(100, gone * 100))}%`;
+    bar.append(now_mark);
+  }
+  line.append(bar);
+
+  line.append(el("span", "num", week ? `${Math.round(week.pct)}%` : "–"));
+  line.append(el("span", ["num five", five ? level(five.pct) : ""].join(" ").trim(), five ? `${Math.round(five.pct)}%` : "–"));
+  line.append(el("span", "num five", week && week.resets_at ? until(week.resets_at - now) : "–"));
+  return line;
+}
+
+function render() {
+  const data = window.LIMITS || { rows: [] };
+  const now = Date.now() / 1000;
+  const grid = document.getElementById("limits");
+  while (grid.children.length > 5) grid.lastChild.remove();
+  if (!data.rows.length) grid.append(el("span", "empty", "No usage reported yet. It shows after an agent turn."));
+  for (const r of data.rows) grid.append(row(r, now));
+  document.getElementById("updated").textContent = data.updated_at ? clock(data.updated_at) : "";
+}
+
+// limits.js is rewritten after each agent turn; a fresh script tag picks it up without reloading the page.
+function reloadData() {
+  const s = document.createElement("script");
+  s.src = `limits.js?t=${Date.now()}`;
+  s.onload = () => { s.remove(); render(); };
+  s.onerror = () => s.remove();
+  document.head.append(s);
+}
+
+function showCount(id, n) {
+  const node = document.getElementById(id);
+  node.textContent = n === null ? "–" : String(n);
+  node.className = "count " + (n === null || n === 0 ? "zero" : id === "blocked" ? "hot" : "");
+}
+
+function sessions(workspaces) {
+  const out = [];
+  for (const ws of workspaces || []) for (const s of ws.sessions || []) out.push(s);
+  return out;
+}
+
+// Counts agents waiting on the user in every open window, collapsed workspaces included.
+async function attention() {
+  try {
+    const list = await agterm.request("window.list");
+    const open = (list.windows || []).filter(w => w.open !== false);
+    let blocked = 0, completed = 0;
+    for (const w of open) {
+      const res = await agterm.request("tree", { args: { window: w.id } });
+      for (const s of sessions((res.tree || res).workspaces)) {
+        if (s.status === "blocked") blocked++;
+        else if (s.status === "completed") completed++;
+      }
+    }
+    showCount("blocked", blocked);
+    showCount("completed", completed);
+  } catch (e) {
+    showCount("blocked", null);
+    showCount("completed", null);
+  }
+}
+
+render();
+attention();
+setInterval(reloadData, DATA_EVERY_MS);
+setInterval(render, DATA_EVERY_MS);
+setInterval(attention, ATTENTION_EVERY_MS);
+</script>
+</body>
+</html>

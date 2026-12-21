@@ -4,6 +4,21 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## agterm 2.7.0 - 2026-12-21
+
+New `limits-panel` skill (`/agterm:limits-panel`). It docks a page at the bottom of the agterm sidebar
+(agterm 0.48+) with one row per Claude account and Codex: a 7-day bar split into 7 days with a marker for
+the share of the week gone, the 5-hour percent and the time to the weekly reset. A "Needs you" block counts
+blocked and finished sessions across all windows. `limits-panel.py setup` adds an `on status` line to
+agterm's `hooks.conf`, so `limits-panel.py collect` merges the numbers after each agent turn.
+`approve-overlay` approves `limits-panel.py setup`.
+
+## statusline 1.4.0 - 2026-12-21
+
+When the agterm limits panel's folder exists, each render writes the account's 5h and 7d usage there as
+`claude-<label>.json`, labeled after `CLAUDE_CONFIG_DIR`. A window missing from a render keeps its last
+value. Without the folder, nothing is written.
+
 ## statusline 1.3.4 - 2026-12-21
 
 `ctx N%` turns magenta above 70% of the autocompact window, and never later than 300k input tokens.

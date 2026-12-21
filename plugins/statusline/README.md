@@ -2,6 +2,10 @@
 
 Custom Claude Code status line (robbyrussell-style). Install and setup are in the [root README](../../README.md#statusline).
 
+## Limits panel data
+
+When `${XDG_STATE_HOME:-~/.local/state}/claude-dlc/limits-panel/` exists, each render writes the 5h and 7d usage to `claude-<label>.json` there, for the agterm plugin's [limits panel](../../README.md#limits-panel). The label is the basename of `CLAUDE_CONFIG_DIR` (default `~/.claude`) without the leading dot. A window missing from a render keeps its last value. Without that folder, the status line writes nothing.
+
 ## Colors
 
 Set `NO_COLOR` to any non-empty value to turn all colors off. To change single colors, set `CLAUDE_STATUSLINE_COLORS` to `key=code` pairs joined by `:`. Keys you leave out keep their default.

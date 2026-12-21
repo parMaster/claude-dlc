@@ -66,6 +66,8 @@ After install, run `claude --init-only` once to trigger the setup hook — it wr
 
 Colors are configurable per segment, and `NO_COLOR` turns them off. See [Colors](plugins/statusline/README.md#colors) in the plugin's README.
 
+Once the agterm [limits panel](#limits-panel) is set up, the status line also writes each account's 5h and 7d usage to the panel's folder. Without the panel it writes nothing.
+
 #### Codex
 
 Codex uses its native footer renderer. From this repository, run:
@@ -156,13 +158,14 @@ Helpers for [agterm](https://github.com/umputun/agterm): review a plan, a docume
 | [`overlay`](plugins/agterm/skills/overlay/SKILL.md) | Opens a local HTML file or a URL. Triggers on "open <file.html> in an overlay", "show <file.html> in agterm", "open <url> in an overlay", or `/agterm:overlay [file\|url]`. HTML files and URLs open with JavaScript off unless `--js` is added. |
 | [`handoff`](plugins/agterm/skills/handoff/SKILL.md) | Sends a plan from `docs/plans/` to a fresh agterm session on Claude or Codex. Explicit-only: `/agterm:handoff [plan-file]`. |
 | [`spawn-session`](plugins/agterm/skills/spawn-session/SKILL.md) | Sends an arbitrary task to a fresh agterm session on Claude or Codex. Also triggers from natural language ("spawn a new session for this"). |
+| [`limits-panel`](plugins/agterm/skills/limits-panel/SKILL.md) | Docks a usage panel at the bottom of the sidebar in every open window. See [Limits panel](#limits-panel). Triggers on `/agterm:limits-panel` or "open the limits panel". |
 | [`mailbox-chat`](plugins/agterm/skills/mailbox-chat/SKILL.md) | A live back-and-forth with the agent in the other pane of the split, usually Codex, through agterm's pane mailboxes. Triggers on "ask codex …", "discuss this with codex", "get a second opinion from codex", "chat with claude" and similar. With no Codex beside it, Claude opens the split and starts one. `/planning:review-plan` uses it to have Codex review a plan. See [Mailbox chat](#mailbox-chat) for the one-time setup. |
 
 `handoff` and `spawn-session` open the new session as an agterm companion of the calling session (`agtermctl session new --parent`), so it sits indented under its parent in the sidebar with a purple icon. Claude hand-off sessions start in auto mode, or accept-edits when an org setting turns auto mode off. Hand-off sessions are flagged (`agtermctl session flag on`) so in-flight work shows up in agterm's flagged view.
 
 A Claude session started by `handoff` or `spawn-session` knows which session started it: its prompt ends with a plain "Spawned from Claude session <name>." line (the name comes from `ListAgents`). The line carries no instruction, so the new session messages the parent only when you tell it to. Codex sessions don't get the footer.
 
-A PreToolUse hook ([`approve-overlay`](plugins/agterm/scripts/approve-overlay.sh)) approves the `webrev`, `overlay` and `spawn-session` skills' own script calls, so they work in auto mode with no permission rule in settings. The hook approves only a single plain call of the plugin's `webrev.py` with `review`, `wait`, `result` or `reply`, or of its `overlay.sh` with `html` or `url`, and stays silent for anything else. It also approves `agterm-spawn.sh` and `codex-spawn.sh` called with three or four double-quoted arguments that hold no shell metacharacters. The fourth argument may only be empty or `--model <name>`, because the script types it into the new session's shell. A saved "don't ask again" rule can't do this: the script path holds the plugin version. The handoff scripts still ask, because they start a session that edits without asking. `overlay.sh` only ever runs `agtermctl session overlay open` against `$AGTERM_SESSION_ID`, and fails with a clear message outside agterm or when an overlay is already open. It can't run arbitrary programs; use agterm's own `agterm` skill for that.
+A PreToolUse hook ([`approve-overlay`](plugins/agterm/scripts/approve-overlay.sh)) approves the `webrev`, `overlay` and `spawn-session` skills' own script calls, so they work in auto mode with no permission rule in settings. The hook approves only a single plain call of the plugin's `webrev.py` with `review`, `wait`, `result` or `reply`, of its `overlay.sh` with `html` or `url`, or of its `limits-panel.py` with `setup`, and stays silent for anything else. It also approves `agterm-spawn.sh` and `codex-spawn.sh` called with three or four double-quoted arguments that hold no shell metacharacters. The fourth argument may only be empty or `--model <name>`, because the script types it into the new session's shell. A saved "don't ask again" rule can't do this: the script path holds the plugin version. The handoff scripts still ask, because they start a session that edits without asking. `overlay.sh` only ever runs `agtermctl session overlay open` against `$AGTERM_SESSION_ID`, and fails with a clear message outside agterm or when an overlay is already open. It can't run arbitrary programs; use agterm's own `agterm` skill for that.
 
 A second hook ([`git-info`](plugins/agterm/scripts/git-info.sh)) keeps a line under the session's sidebar row while Claude runs. It updates when Claude starts, after each shell command, and when a turn ends:
 
@@ -170,6 +173,35 @@ A second hook ([`git-info`](plugins/agterm/scripts/git-info.sh)) keeps a line un
 - `↑2` (mint) and `↓4` (purple): commits ahead of and behind the upstream, as of the last fetch.
 
 A count shows only when it is above zero. The line goes away when Claude exits or works outside git. **Settings ▸ Interface ▸ Session info** hides it. Needs agterm 0.40.0+ and `jq`. Adapted from agterm's [claude-git-info](https://github.com/umputun/agterm/tree/master/cookbook/claude-git-info) recipe (MIT, Umputun).
+
+#### Limits panel
+
+`/agterm:limits-panel` shows usage for every Claude account and Codex on the machine, in a panel at the bottom of the sidebar:
+
+```
+WEEKLY            7D    5H   RESETS
+claude  ▓▓▓▓▓│░░  53%   33%   3d4h     │ = now: the share of the week gone
+codex   ▓▓│▓░░░░  20%    4%   6d3h     6 faint marks split the week into 7 days
+──────────────────────────────────
+NEEDS YOU                     13:27
+Blocked                          1
+Done, not seen                   2
+```
+
+- **Rows:** one per Claude config dir, named after it (`~/.claude` → `claude`, `~/.claude-work` → `claude-work`), plus `codex`. A machine shows only the rows it has.
+- **Pace:** the days start at the weekly reset. A fill that runs past the now marker means you spend faster than the week allows.
+- **Colors:** the bar turns yellow at 70% and red at 90%. A row with no report for an hour turns dim; hover it for the time of the last report.
+- **Needs you:** sessions that are blocked or finished, counted across every open window. Click a line to jump to the next one. The time is when the numbers were last collected.
+
+```
+Claude status line ──▶ claude-<label>.json ─┐
+Codex session logs ─────────────────────────┼─▶ limits.js ─▶ panel page
+agterm "status" event ─▶ hooks.conf ─▶ limits-panel.py collect
+```
+
+The files live in `${XDG_STATE_HOME:-~/.local/state}/claude-dlc/limits-panel/`. Claude numbers come from the [statusline](#statusline) plugin, which writes them only once this folder exists. Codex numbers come from the newest log in `~/.codex/sessions/`. Setup adds one `on status … limits-panel.py collect` line to agterm's `hooks.conf`, so the numbers refresh after each agent turn; delete that line to stop it. Close the panel from its header. Run the skill again to add the panel to new windows or resize it to the current rows.
+
+On a machine with only Codex, run `python3 plugins/agterm/scripts/limits-panel.py setup` from a checkout of this repo, or the command the skill gives inside Codex. Needs agterm 0.48+.
 
 #### Mailbox chat
 

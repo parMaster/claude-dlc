@@ -180,6 +180,36 @@ assert_contains "ctx warns at 310k of a 1M window" "$CTX_WARN" "$(render_env "$(
 assert_not_contains "ctx stays calm at 69% with no token count" "$CTX_WARN" "$(render_env "$(ctx_json 69)")"
 assert_contains "ctx warns at 71% with no token count" "$CTX_WARN" "$(render_env "$(ctx_json 71)")"
 
+# Limits files for agterm's limits panel
+LP_STATE="$(mktemp -d)"
+LP_DIR="$LP_STATE/claude-dlc/limits-panel"
+LP_FULL='{"cwd":"/tmp","rate_limits":{"five_hour":{"used_percentage":33,"resets_at":1700000000},"seven_day":{"used_percentage":53,"resets_at":1700500000}}}'
+LP_FIVE_ONLY='{"cwd":"/tmp","rate_limits":{"five_hour":{"used_percentage":40,"resets_at":1700001000}}}'
+# lp_render <json> [VAR=value...]
+lp_render() { local json="$1"; shift; echo "$json" | env -u CLAUDE_CONFIG_DIR XDG_STATE_HOME="$LP_STATE" "$@" bash "$STATUSLINE_RENDER" >/dev/null; }
+
+lp_render "$LP_FULL"
+assert_eq "no limits folder: writes nothing" "no" "$([ -e "$LP_STATE/claude-dlc" ] && echo yes || echo no)"
+
+mkdir -p "$LP_DIR"
+lp_render "$LP_FULL" HOME="$LP_STATE"
+assert_eq "writes both windows for the default account" "claude 53 33" \
+  "$(jq -r '"\(.label) \(.seven_day.used_percentage) \(.five_hour.used_percentage)"' "$LP_DIR/claude-claude.json")"
+assert_eq "stamps the write time" "number" "$(jq -r '.updated_at | type' "$LP_DIR/claude-claude.json")"
+
+lp_render "$LP_FIVE_ONLY" HOME="$LP_STATE"
+assert_eq "a missing window keeps its last value" "53 40" \
+  "$(jq -r '"\(.seven_day.used_percentage) \(.five_hour.used_percentage)"' "$LP_DIR/claude-claude.json")"
+
+before=$(cat "$LP_DIR/claude-claude.json")
+lp_render '{"cwd":"/tmp"}' HOME="$LP_STATE"
+assert_eq "no rate_limits: keeps the old file" "$before" "$(cat "$LP_DIR/claude-claude.json")"
+
+lp_render "$LP_FULL" CLAUDE_CONFIG_DIR="$LP_STATE/.claude-work/"
+assert_eq "labels the file after CLAUDE_CONFIG_DIR" "claude-work" "$(jq -r .label "$LP_DIR/claude-claude-work.json")"
+assert_eq "leaves no temp files" "" "$(find "$LP_DIR" -name '.claude-*')"
+rm -rf "$LP_STATE"
+
 result=$(render_env "$SL_WARN" CLAUDE_STATUSLINE_COLORS="arrow=")
 assert_contains "an empty value resets the segment to plain" "${E}[m➜${E}[0m" "$result"
 
@@ -1025,8 +1055,18 @@ for cmd in \
   "python3 \"$WEBREV\" wait 15A281B4-D6A7-443C-8F87-C32F34CEB605" \
   "python3 \"$WEBREV\" result 15A281B4-D6A7-443C-8F87-C32F34CEB605" \
   "python3 \"$WEBREV\" review /tmp/claude-501/s/1/scratchpad/reply-101500.md --title \"Reply: retries\" --notes /tmp/claude-501/s/1/scratchpad/cards.json" \
-  'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/webrev.py" reply /tmp/claude-501/s/1/scratchpad/reply-101500.md'; do
+  'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/webrev.py" reply /tmp/claude-501/s/1/scratchpad/reply-101500.md' \
+  "python3 \"$AGTERM_PLUGIN_ROOT/scripts/limits-panel.py\" setup" \
+  'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/limits-panel.py" setup'; do
   assert_contains "allows: $cmd" '"permissionDecision": "allow"' "$(approve "$cmd")"
+done
+
+for cmd in \
+  "python3 \"$AGTERM_PLUGIN_ROOT/scripts/limits-panel.py\" collect" \
+  "python3 \"$AGTERM_PLUGIN_ROOT/scripts/limits-panel.py\" setup; rm -rf ~" \
+  "python3 \"$AGTERM_PLUGIN_ROOT/scripts/limits-panel.py\" setup --x" \
+  "python3 /tmp/evil/scripts/limits-panel.py setup"; do
+  assert_eq "no decision: $cmd" "" "$(approve "$cmd")"
 done
 
 for cmd in \
@@ -1186,6 +1226,19 @@ if result=$(python3 "$REPO_ROOT/tests/test_mailbox_chat.py" 2>&1); then
   pass "mailbox-chat.py unit tests"
 else
   fail "mailbox-chat.py unit tests"
+  echo "$result"
+fi
+
+# ---------------------------------------------------------------------------
+# agterm/limits-panel.py
+# ---------------------------------------------------------------------------
+
+echo "agterm/limits-panel.py"
+
+if result=$(python3 "$REPO_ROOT/tests/test_limits_panel.py" 2>&1); then
+  pass "limits-panel.py unit tests"
+else
+  fail "limits-panel.py unit tests"
   echo "$result"
 fi
 
