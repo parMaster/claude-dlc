@@ -1,6 +1,6 @@
 ## Workflow: Plan-First Development
-- For non-trivial changes, ALWAYS produce a plan document FIRST before writing implementation code — create it with the `planning:plan` skill (writes `docs/plans/<date>-<name>.md`), even when the conversation reaches planning organically without an explicit "write a plan" request. Do NOT substitute the built-in plan mode (EnterPlanMode) for this; it only prints the plan into the conversation and does not save the `docs/plans/` document that `review-plan` and `pr` depend on.
-- Wait for user review before implementing
+- Write a plan first only when the change has a design choice worth the user's review, is hard to undo, or is too big to review as one diff. Otherwise make the change directly, even if it touches several files. If unsure, skip the plan.
+- Create the plan with the `planning:plan` skill (writes `docs/plans/<date>-<name>.md`), even when the user didn't ask for one by name. Wait for user review before implementing it.
 - After implementation is completed, before the last commit, move the plan to a completed/ subfolder
 
 ## Git Hygiene

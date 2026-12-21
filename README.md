@@ -263,10 +263,11 @@ Run `claude --init-only` once after install. The setup hook is additive and idem
 
 - adds an `@import` line to `~/.claude/CLAUDE.md` pointing at the plugin's rules
 - sets `CLAUDE_AFK_TIMEOUT_MS` to 24h so `AskUserQuestion` dialogs don't auto-submit after 60s
+- denies `EnterPlanMode`, because plans go through `/planning:plan` into `docs/plans/`
 - denies `ScheduleWakeup` (a bare `/loop` with no interval then runs once; `/loop <interval>` still works)
 - sets `bashOutputMaxChars: 4000` so large Bash output is saved to a file and previewed instead of flooding context
 - replaces the spinner's whimsical verbs ("Kerfuffling…") with `Thinking` / `Processing` / `Working`
-- sets `attribution` to `{"commit": "", "pr": ""}` so Claude Code doesn't add a Co-Authored-By trailer or PR attribution line
+- sets `attribution` to `{"commit": "", "pr": "", "sessionUrl": false}` so Claude Code doesn't add a Co-Authored-By trailer, PR attribution line or claude.ai session link
 - sets `preferredNotifChannel: "notifications_disabled"` so the 60s idle "waiting for input" ping doesn't mark a quiet session as unread
 - turns off unused claude.ai-synced skills in `skillOverrides` (`docs`, `docx`, `pdf`, `pptx`, `xlsx`, `google-workspace`, `import-memory`, `morning`, `built-in-browser`, `computer-use`, `deep-research`). They stay on in the claude.ai app, and a skill you set back to `"on"` stays on
 - sets `autoMemoryEnabled: false` so Claude stops offering to save things to memory and never saves on its own

@@ -1,7 +1,7 @@
 ---
 name: brainstorm
 description: Use before any creative work or significant changes. Activates on "brainstorm", "let's brainstorm", "deep analysis", "analyze this feature", "think through", "help me design", "explore options for", or when user asks for thorough analysis of changes, features, or architectural decisions. Guides collaborative dialogue to turn ideas into designs through one-at-a-time questions, approach exploration, and incremental validation.
-allowed-tools: Read, Write, Glob, Grep, Bash, Agent, AskUserQuestion, EnterPlanMode
+allowed-tools: Read, Write, Glob, Grep, Bash, Agent, AskUserQuestion
 ---
 
 # Brainstorm
@@ -67,7 +67,6 @@ After design is validated, use AskUserQuestion tool:
     "header": "Next step",
     "options": [
       {"label": "Write plan", "description": "Create docs/plans/YYYYMMDD-<task-name>.md with implementation steps"},
-      {"label": "Plan mode", "description": "Enter plan mode for structured implementation planning"},
       {"label": "Start now", "description": "Begin implementing directly"}
     ],
     "multiSelect": false
@@ -77,7 +76,6 @@ After design is validated, use AskUserQuestion tool:
 ```
 
 - **Write plan**: create `docs/plans/YYYYMMDD-<task-name>.md` with implementation steps. Include discovered files, selected approach, and design decisions so nothing needs re-asking.
-- **Plan mode**: use EnterPlanMode for structured planning with user approval workflow
 - **Start now**: proceed directly if design is simple enough
 
 ## Key Principles

@@ -4,6 +4,22 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## global-rules 2.7.0 - 2026-12-22
+
+- The plan rule has a higher bar. "Non-trivial" produced plans for changes that didn't need one. A plan is
+  now for a design choice worth reviewing, a change that is hard to undo, or one too big for a single diff.
+- `setup.sh` sets `attribution.sessionUrl` to `false`, also on machines that already have an `attribution`
+  object. The claude.ai session link has its own key, so the empty `commit` and `pr` strings left it on.
+- `setup.sh` denies `EnterPlanMode`. This replaces the sentence about it in the rules.
+
+## brainstorm 1.1.2 - 2026-12-22
+
+Drops the "Plan mode" next step, because global-rules now denies `EnterPlanMode`.
+
+## planning 3.10.2 - 2026-12-22
+
+`plan` no longer lists `EnterPlanMode` in its allowed tools. It never used it.
+
 ## agterm 2.7.1 - 2026-12-21
 
 `limits-panel` is explicit-only (`disable-model-invocation: true`). It is a one-time setup, so its

@@ -2,10 +2,10 @@
 # On plugin install/update:
 # 1. append an @import line for shared rules into ~/.claude/CLAUDE.md
 # 2. ensure CLAUDE_AFK_TIMEOUT_MS is set in ~/.claude/settings.json
-# 3. ensure ScheduleWakeup is in permissions.deny in ~/.claude/settings.json
+# 3. ensure ScheduleWakeup and EnterPlanMode are in permissions.deny in ~/.claude/settings.json
 # 4. ensure bashOutputMaxChars is set in ~/.claude/settings.json
 # 5. ensure spinnerVerbs is set in ~/.claude/settings.json
-# 6. ensure attribution (commit/PR trailers) is off in ~/.claude/settings.json
+# 6. ensure attribution (commit/PR trailers, session link) is off in ~/.claude/settings.json
 # 7. ensure preferredNotifChannel is set in ~/.claude/settings.json
 # 8. ensure unused claude.ai-synced skills are off via skillOverrides
 # 9. ensure autoMemoryEnabled is false in ~/.claude/settings.json
@@ -54,18 +54,22 @@ fi
 
 # Deny ScheduleWakeup. Self-scheduled wakeups were only ever used to poll work
 # the harness already reports on completion, so every firing was a wasted turn.
+# Deny EnterPlanMode too: plans belong in docs/plans/, and the built-in plan
+# mode writes them somewhere else.
 # The permission layer settles it once instead of a rule in every context.
 # Appends without reordering existing deny entries; re-added on update if
 # removed by hand.
-HAS_DENY=$(jq -r '(.permissions.deny // []) | index("ScheduleWakeup") // "" ' "$SETTINGS" 2>/dev/null)
-if [ -z "$HAS_DENY" ]; then
-  tmpfile=$(mktemp)
-  if jq '.permissions.deny = ((.permissions.deny // []) + ["ScheduleWakeup"])' "$SETTINGS" > "$tmpfile" 2>/dev/null && [ -s "$tmpfile" ]; then
-    mv "$tmpfile" "$SETTINGS"
-  else
-    rm -f "$tmpfile"
+for DENY_TOOL in ScheduleWakeup EnterPlanMode; do
+  HAS_DENY=$(jq -r --arg t "$DENY_TOOL" '(.permissions.deny // []) | index($t) // "" ' "$SETTINGS" 2>/dev/null)
+  if [ -z "$HAS_DENY" ]; then
+    tmpfile=$(mktemp)
+    if jq --arg t "$DENY_TOOL" '.permissions.deny = ((.permissions.deny // []) + [$t])' "$SETTINGS" > "$tmpfile" 2>/dev/null && [ -s "$tmpfile" ]; then
+      mv "$tmpfile" "$SETTINGS"
+    else
+      rm -f "$tmpfile"
+    fi
   fi
-fi
+done
 
 # Cap inline Bash/PowerShell output at the harness floor (4000 chars). Output
 # past this is saved to a file with a short preview + path instead of being
@@ -106,6 +110,19 @@ CURRENT_ATTRIBUTION=$(jq -r 'if has("attribution") then "set" else "" end' "$SET
 if [ -z "$CURRENT_ATTRIBUTION" ]; then
   tmpfile=$(mktemp)
   if jq '.attribution = {"commit": "", "pr": ""}' "$SETTINGS" > "$tmpfile" 2>/dev/null && [ -s "$tmpfile" ]; then
+    mv "$tmpfile" "$SETTINGS"
+  else
+    rm -f "$tmpfile"
+  fi
+fi
+
+# The claude.ai session link has its own key and stays on when commit and pr
+# are empty. Checked separately so machines that already have an attribution
+# object get it too. A hand-set value, or a non-object attribution, survives.
+NEEDS_SESSION_URL=$(jq -r 'if (.attribution | type) == "object" and (.attribution | has("sessionUrl") | not) then "yes" else "" end' "$SETTINGS" 2>/dev/null)
+if [ -n "$NEEDS_SESSION_URL" ]; then
+  tmpfile=$(mktemp)
+  if jq '.attribution.sessionUrl = false' "$SETTINGS" > "$tmpfile" 2>/dev/null && [ -s "$tmpfile" ]; then
     mv "$tmpfile" "$SETTINGS"
   else
     rm -f "$tmpfile"
