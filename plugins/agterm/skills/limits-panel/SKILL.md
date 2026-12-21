@@ -1,6 +1,7 @@
 ---
 name: limits-panel
-description: Show weekly and 5-hour usage for every Claude account and Codex on this machine in an agterm sidebar panel, with day marks and a pace marker, plus a count of sessions that need the user. Activates on "/agterm:limits-panel", "show my limits in the sidebar", "open the limits panel", "set up the limits panel", "add the usage panel to agterm".
+description: Set up and open the agterm sidebar panel with weekly and 5-hour usage for every Claude account and Codex. Explicit-only, /agterm:limits-panel.
+disable-model-invocation: true
 allowed-tools: Bash
 ---
 

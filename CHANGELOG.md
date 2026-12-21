@@ -4,6 +4,11 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## agterm 2.7.1 - 2026-12-21
+
+`limits-panel` is explicit-only (`disable-model-invocation: true`). It is a one-time setup, so its
+description no longer loads into every context; `/agterm:limits-panel` still runs it.
+
 ## statusline 1.4.1 - 2026-12-21
 
 The limits file no longer jumps between numbers. Every open Claude session re-renders every 60s with the
