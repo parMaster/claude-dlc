@@ -178,15 +178,7 @@ A count shows only when it is above zero. The line goes away when Claude exits o
 
 `/agterm:limits-panel` shows usage for every Claude account and Codex on the machine, in a panel at the bottom of the sidebar:
 
-```
-WEEKLY            7D    5H   RESETS
-claude  ▓▓▓▓▓│░░  53%   33%   3d4h     │ = now: the share of the week gone
-codex   ▓▓│▓░░░░  20%    4%   6d3h     6 faint marks split the week into 7 days
-──────────────────────────────────
-NEEDS YOU                     13:27
-Blocked                          1
-Done, not seen                   2
-```
+<img width="281" height="186" alt="Screenshot 2026-12-21 at 9 05 55 PM" src="https://github.com/user-attachments/assets/340ee91c-2db8-4e66-8ba2-e2d6b20024a1" />
 
 - **Rows:** one per Claude config dir, named after it (`~/.claude` → `claude`, `~/.claude-work` → `claude-work`), plus `codex`. A machine shows only the rows it has.
 - **Pace:** the days start at the weekly reset. A fill that runs past the now marker means you spend faster than the week allows.
