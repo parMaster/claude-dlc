@@ -4,7 +4,7 @@ Custom Claude Code status line (robbyrussell-style). Install and setup are in th
 
 ## Limits panel data
 
-When `${XDG_STATE_HOME:-~/.local/state}/claude-dlc/limits-panel/` exists, each render writes the 5h and 7d usage to `claude-<label>.json` there, for the agterm plugin's [limits panel](../../README.md#limits-panel). The label is the basename of `CLAUDE_CONFIG_DIR` (default `~/.claude`) without the leading dot. A window missing from a render keeps its last value. Without that folder, the status line writes nothing.
+When `${XDG_STATE_HOME:-~/.local/state}/claude-dlc/limits-panel/` exists, each render writes the 5h and 7d usage to `claude-<label>.json` there, for the agterm plugin's [limits panel](../../README.md#limits-panel). The label is the basename of `CLAUDE_CONFIG_DIR` (default `~/.claude`) without the leading dot. A window missing from a render keeps its last value. An idle session renders with the limits of its last response, so a window is replaced only by a later window, or by the same window with an equal or higher percent. Without that folder, the status line writes nothing.
 
 ## Colors
 

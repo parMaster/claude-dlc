@@ -201,6 +201,20 @@ lp_render "$LP_FIVE_ONLY" HOME="$LP_STATE"
 assert_eq "a missing window keeps its last value" "53 40" \
   "$(jq -r '"\(.seven_day.used_percentage) \(.five_hour.used_percentage)"' "$LP_DIR/claude-claude.json")"
 
+# Every open session re-renders every 60s with the limits from its own last response, so an idle
+# session must not replace a fresh report with its older, lower numbers.
+LP_STALE='{"cwd":"/tmp","rate_limits":{"five_hour":{"used_percentage":12,"resets_at":1700001000},"seven_day":{"used_percentage":19,"resets_at":1700500000}}}'
+lp_render "$LP_STALE" HOME="$LP_STATE"
+assert_eq "an older, lower report from an idle session is ignored" "53 40" \
+  "$(jq -r '"\(.seven_day.used_percentage) \(.five_hour.used_percentage)"' "$LP_DIR/claude-claude.json")"
+LP_OLD_WEEK='{"cwd":"/tmp","rate_limits":{"seven_day":{"used_percentage":80,"resets_at":1699900000}}}'
+lp_render "$LP_OLD_WEEK" HOME="$LP_STATE"
+assert_eq "a report from an earlier week is ignored" "53" "$(jq -r .seven_day.used_percentage "$LP_DIR/claude-claude.json")"
+LP_NEW_WEEK='{"cwd":"/tmp","rate_limits":{"seven_day":{"used_percentage":2,"resets_at":1701100000}}}'
+lp_render "$LP_NEW_WEEK" HOME="$LP_STATE"
+assert_eq "a report from a later week replaces it" "2 40" \
+  "$(jq -r '"\(.seven_day.used_percentage) \(.five_hour.used_percentage)"' "$LP_DIR/claude-claude.json")"
+
 before=$(cat "$LP_DIR/claude-claude.json")
 lp_render '{"cwd":"/tmp"}' HOME="$LP_STATE"
 assert_eq "no rate_limits: keeps the old file" "$before" "$(cat "$LP_DIR/claude-claude.json")"

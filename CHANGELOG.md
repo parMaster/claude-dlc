@@ -4,6 +4,13 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## statusline 1.4.1 - 2026-12-21
+
+The limits file no longer jumps between numbers. Every open Claude session re-renders every 60s with the
+limits from its own last response, so an idle session wrote its old, lower weekly percent over a fresh
+one. Now a window is replaced only by a later window, or by the same window with an equal or higher
+percent.
+
 ## agterm 2.7.0 - 2026-12-21
 
 New `limits-panel` skill (`/agterm:limits-panel`). It docks a page at the bottom of the agterm sidebar

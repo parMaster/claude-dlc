@@ -16,7 +16,9 @@ reset_at=$(echo "$input" | jq -r '.rate_limits.five_hour.resets_at // empty')
 cache_expires=$(echo "$input" | jq -r '.prompt_cache.expires_at // empty | floor')
 
 # Feed agterm's limits panel: one file per Claude config dir, only once the panel's setup made the
-# folder. A window missing from this render keeps its last value, so a partial report never blanks it.
+# folder. Every open session re-renders with the limits from its own last response, so an idle one
+# carries old numbers. Usage only grows within a window, so per window a later window wins, and
+# within the same window the higher percent wins. A missing window keeps its last value.
 limits_dir="${XDG_STATE_HOME:-$HOME/.local/state}/claude-dlc/limits-panel"
 if [ -d "$limits_dir" ]; then
   limits_label=$(basename "${CLAUDE_CONFIG_DIR:-$HOME/.claude}")
@@ -26,11 +28,15 @@ if [ -d "$limits_dir" ]; then
   [ -f "$limits_file" ] && limits_old=$limits_file
   if limits_tmp=$(mktemp "$limits_dir/.claude-$limits_label.XXXXXX" 2>/dev/null); then
     echo "$input" | jq -c --arg label "$limits_label" --argjson now "$(date +%s)" --slurpfile old "$limits_old" '
+      def newer($n; $o):
+        $n != null and ($o == null or $n.resets_at > $o.resets_at
+          or ($n.resets_at == $o.resets_at and $n.used_percentage >= $o.used_percentage));
       ($old[0] // {}) as $o
-      | if (.rate_limits.seven_day // .rate_limits.five_hour) then
+      | .rate_limits.seven_day as $w | .rate_limits.five_hour as $f
+      | if newer($w; $o.seven_day) or newer($f; $o.five_hour) then
           {label: $label, updated_at: $now,
-           seven_day: (.rate_limits.seven_day // $o.seven_day),
-           five_hour: (.rate_limits.five_hour // $o.five_hour)}
+           seven_day: (if newer($w; $o.seven_day) then $w else $o.seven_day end),
+           five_hour: (if newer($f; $o.five_hour) then $f else $o.five_hour end)}
         else empty end' > "$limits_tmp" 2>/dev/null
     if [ -s "$limits_tmp" ]; then mv "$limits_tmp" "$limits_file"; else rm -f "$limits_tmp"; fi
   fi
