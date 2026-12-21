@@ -9,6 +9,7 @@ cwd=$(echo "$input" | jq -r '.workspace.current_dir // .cwd')
 # Drop the " (1M context)" suffix; the ctx segment already covers the context window
 model=$(echo "$input" | jq -r '.model.display_name // "" | sub(" \\([^)]* context\\)$"; "")')
 used_pct=$(echo "$input" | jq -r '.context_window.used_percentage // empty')
+ctx_tokens=$(echo "$input" | jq -r '.context_window.total_input_tokens // empty')
 session_pct=$(echo "$input" | jq -r '.rate_limits.five_hour.used_percentage // empty')
 week_pct=$(echo "$input" | jq -r '.rate_limits.seven_day.used_percentage // empty')
 reset_at=$(echo "$input" | jq -r '.rate_limits.five_hour.resets_at // empty')
@@ -76,8 +77,10 @@ if [ -n "$model" ]; then
 fi
 
 if [ -n "$used_pct" ]; then
+  # used_percentage counts against the autocompact window, so warn above 70% of it,
+  # and never later than 300k tokens when that window is big
   ctx_color=$s_ctx
-  if awk -v p="$used_pct" 'BEGIN { exit !(p > 30) }'; then
+  if awk -v p="$used_pct" -v t="$ctx_tokens" 'BEGIN { exit !(p > 70 || t + 0 > 300000) }'; then
     ctx_color=$s_ctx_warn
   fi
   sep

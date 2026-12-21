@@ -4,6 +4,13 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## statusline 1.3.4 - 2026-12-21
+
+`ctx N%` turns magenta above 70% of the autocompact window, and never later than 300k input tokens.
+A 400k autocompact window warns at 280k, and a 1M window still warns at 300k. Claude Code measures
+`used_percentage` against the autocompact window, so the old rule (above 30%) went magenta at 120k
+on a 400k window, on most tasks.
+
 ## global-rules 2.6.0 - 2026-12-21
 
 Removes the `question-gate` hook. It denied every question without 300 characters of chat text before it, so

@@ -127,7 +127,7 @@ touch "$SL_REPO/dirty"
 E=$'\033'
 SEP="${E}[2m│${E}[0m"
 now=$(date +%s)
-SL_WARN="{\"cwd\":\"$SL_REPO\",\"model\":{\"display_name\":\"Opus 5.5\"},\"context_window\":{\"used_percentage\":50},\"prompt_cache\":{\"expires_at\":$((now + 170))},\"rate_limits\":{\"five_hour\":{\"used_percentage\":33,\"resets_at\":1700000000},\"seven_day\":{\"used_percentage\":53}}}"
+SL_WARN="{\"cwd\":\"$SL_REPO\",\"model\":{\"display_name\":\"Opus 5.5\"},\"context_window\":{\"used_percentage\":75},\"prompt_cache\":{\"expires_at\":$((now + 170))},\"rate_limits\":{\"five_hour\":{\"used_percentage\":33,\"resets_at\":1700000000},\"seven_day\":{\"used_percentage\":53}}}"
 SL_CALM="{\"cwd\":\"$SL_REPO\",\"context_window\":{\"used_percentage\":10},\"prompt_cache\":{\"expires_at\":$((now + 1070))},\"rate_limits\":{\"five_hour\":{\"used_percentage\":33},\"seven_day\":{\"used_percentage\":53}}}"
 SL_COLD="{\"cwd\":\"$SL_REPO\",\"prompt_cache\":{\"expires_at\":$((now - 10))}}"
 
@@ -137,7 +137,7 @@ render_env() {
   echo "$json" | env -u NO_COLOR -u CLAUDE_STATUSLINE_COLORS TZ=UTC "$@" bash "$STATUSLINE_RENDER" 2>&1
 }
 
-WARN_DEFAULT="${E}[1;32m➜${E}[0m ${E}[0;36mproj${E}[0m ${E}[1;34mgit:(${E}[0;31mfeat${E}[1;34m)${E}[0m ${E}[0;33m✗${E}[0m   ${E}[2mOpus 5.5${E}[0m ${SEP} ${E}[0;35mctx 50%${E}[0m ${SEP} ${E}[0;33mcache 3m${E}[0m ${SEP} ${E}[2m33% (53%) ↺10:13pm${E}[0m"
+WARN_DEFAULT="${E}[1;32m➜${E}[0m ${E}[0;36mproj${E}[0m ${E}[1;34mgit:(${E}[0;31mfeat${E}[1;34m)${E}[0m ${E}[0;33m✗${E}[0m   ${E}[2mOpus 5.5${E}[0m ${SEP} ${E}[0;35mctx 75%${E}[0m ${SEP} ${E}[0;33mcache 3m${E}[0m ${SEP} ${E}[2m33% (53%) ↺10:13pm${E}[0m"
 CALM_DEFAULT="${E}[1;32m➜${E}[0m ${E}[0;36mproj${E}[0m ${E}[1;34mgit:(${E}[0;31mfeat${E}[1;34m)${E}[0m ${E}[0;33m✗${E}[0m ${SEP} ${E}[2mctx 10%${E}[0m ${SEP} ${E}[2mcache 18m${E}[0m ${SEP} ${E}[2m33% (53%)${E}[0m"
 
 assert_eq "keeps the default colors in the warn state" "$WARN_DEFAULT" "$(render_env "$SL_WARN")"
@@ -158,12 +158,27 @@ assert_contains "keeps defaults for keys left out" "${E}[0;36mproj" "$result"
 ALL_KEYS="arrow=91:dir=92:git=93:branch=94:dirty=95:sep=96:model=97:ctx=31:ctx_warn=32:cache=33:cache_warn=34:limits=35"
 SEP_ALL="${E}[96m│${E}[0m"
 assert_eq "overrides every key in the warn state" \
-  "${E}[91m➜${E}[0m ${E}[92mproj${E}[0m ${E}[93mgit:(${E}[94mfeat${E}[93m)${E}[0m ${E}[95m✗${E}[0m   ${E}[97mOpus 5.5${E}[0m ${SEP_ALL} ${E}[32mctx 50%${E}[0m ${SEP_ALL} ${E}[34mcache 3m${E}[0m ${SEP_ALL} ${E}[35m33% (53%) ↺10:13pm${E}[0m" \
+  "${E}[91m➜${E}[0m ${E}[92mproj${E}[0m ${E}[93mgit:(${E}[94mfeat${E}[93m)${E}[0m ${E}[95m✗${E}[0m   ${E}[97mOpus 5.5${E}[0m ${SEP_ALL} ${E}[32mctx 75%${E}[0m ${SEP_ALL} ${E}[34mcache 3m${E}[0m ${SEP_ALL} ${E}[35m33% (53%) ↺10:13pm${E}[0m" \
   "$(render_env "$SL_WARN" CLAUDE_STATUSLINE_COLORS="$ALL_KEYS")"
 result=$(render_env "$SL_CALM" CLAUDE_STATUSLINE_COLORS="$ALL_KEYS")
 assert_contains "overrides the ctx color" "${E}[31mctx 10%" "$result"
 assert_contains "overrides the cache color" "${E}[33mcache 18m" "$result"
 assert_contains "overrides the cold cache color" "${E}[33mcache cold" "$(render_env "$SL_COLD" CLAUDE_STATUSLINE_COLORS="$ALL_KEYS")"
+
+# ctx_json <percent> [input tokens] — only the ctx segment, to test where it turns magenta.
+# The percent counts against the autocompact window; context_window_size is the full 1M model window.
+ctx_json() {
+  local tokens=""
+  [ -n "${2:-}" ] && tokens=",\"total_input_tokens\":$2"
+  echo "{\"cwd\":\"/tmp\",\"context_window\":{\"used_percentage\":$1,\"context_window_size\":1000000$tokens}}"
+}
+CTX_WARN="${E}[0;35mctx"
+assert_not_contains "ctx stays calm at 69% of a 400k autocompact window" "$CTX_WARN" "$(render_env "$(ctx_json 69 276000)")"
+assert_contains "ctx warns at 71% of a 400k autocompact window" "$CTX_WARN" "$(render_env "$(ctx_json 71 284000)")"
+assert_not_contains "ctx stays calm at 290k of a 1M window" "$CTX_WARN" "$(render_env "$(ctx_json 29 290000)")"
+assert_contains "ctx warns at 310k of a 1M window" "$CTX_WARN" "$(render_env "$(ctx_json 31 310000)")"
+assert_not_contains "ctx stays calm at 69% with no token count" "$CTX_WARN" "$(render_env "$(ctx_json 69)")"
+assert_contains "ctx warns at 71% with no token count" "$CTX_WARN" "$(render_env "$(ctx_json 71)")"
 
 result=$(render_env "$SL_WARN" CLAUDE_STATUSLINE_COLORS="arrow=")
 assert_contains "an empty value resets the segment to plain" "${E}[m➜${E}[0m" "$result"

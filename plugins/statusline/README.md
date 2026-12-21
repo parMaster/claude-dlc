@@ -25,8 +25,8 @@ Put either variable in the `env` block of `~/.claude/settings.json`. Don't prefi
 | `dirty` | `0;33` | `✗` |
 | `sep` | `2` | `│` between segments |
 | `model` | `2` | model name |
-| `ctx` | `2` | `ctx N%` at 30% or below |
-| `ctx_warn` | `0;35` | `ctx N%` above 30% |
+| `ctx` | `2` | `ctx N%` below the warn line |
+| `ctx_warn` | `0;35` | `ctx N%` above the warn line: 70% of the autocompact window, or 300k input tokens, whichever comes first |
 | `cache` | `2` | `cache Nm` and `cache cold` |
 | `cache_warn` | `0;33` | `cache Nm` at 5m or less |
 | `limits` | `2` | usage pair and reset time |
