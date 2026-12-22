@@ -4,6 +4,12 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## planning 3.11.0 - 2026-12-22
+
+`plan` recommends who implements the plan: this session, a fresh one, parallel sessions, or a fresh one
+driven by this session. The choice and its reason go into a new **Execution** line in the plan header, so
+the user reviews it with the plan. The final report repeats it.
+
 ## global-rules 2.7.0 - 2026-12-22
 
 - The plan rule has a higher bar. "Non-trivial" produced plans for changes that didn't need one. A plan is

@@ -70,6 +70,19 @@ The test approach lives in the DoD, not in a separate question:
 - **refactor** — first DoD item: the behavior being refactored is pinned by tests (unit, integration, whatever fits) before the change; the same tests pass unchanged after.
 - **feature / migration** — DoD lists what must be proven; the implementer picks the order and the test shape.
 
+### Who implements
+
+Recommend who implements the plan, and record it with the reason in the **Execution** line. Decide it now, while the size, the risks and the dependencies are fresh. Don't ask; the user changes the line if they disagree.
+
+| Situation | Execution |
+|---|---|
+| Small change, or useful context that doesn't fit in the plan | this session |
+| Self-contained plan after a long planning conversation | fresh session |
+| Independent slices with no shared files or state | parallel sessions |
+| Risky work that needs a check between steps | driven: a fresh session does the work, this one checks each step |
+
+Driven costs the most, because two sessions spend tokens; pick it only when a wrong step is expensive. For parallel sessions, Work order lists each slice with the area it owns, and this session does the Wrap-up once, after all slices are done.
+
 ### Plan template
 
 ```markdown
@@ -78,6 +91,8 @@ The test approach lives in the DoD, not in a separate question:
 **Goal:** [one sentence]
 
 **Kind of change:** [bug fix / refactor / feature / migration]
+
+**Execution:** [this session / fresh session / parallel sessions / driven], because [reason]. If you were handed this plan, implement your part yourself; don't hand it off again.
 
 ## Intent
 
@@ -104,7 +119,7 @@ The test approach lives in the DoD, not in a separate question:
 
 ## Work order
 
-*Omit unless order matters. One line per step.*
+*Omit unless order matters or the work runs in parallel sessions. One line per step or slice.*
 
 1. [step]
 
@@ -146,7 +161,7 @@ These are the same things `plan-review` checks, so a clean self-review usually m
 
 ## Step 3: Report completion
 
-Tell the user: "created plan: `/abs/path/to/repo/docs/plans/yyyy-mm-dd-<task-name>.md`" and stop. Always give the absolute path, so it opens from any folder the session started in. Don't ask what's next — the user calls `/planning:review-plan`, `/agterm:webrev`, `revdiff:revdiff`, `/agterm:handoff`, or starts implementing when ready.
+Tell the user: "created plan: `/abs/path/to/repo/docs/plans/yyyy-mm-dd-<task-name>.md`", repeat the Execution recommendation with its reason in one sentence, and stop. Always give the absolute path, so it opens from any folder the session started in. Don't ask what's next — the user calls `/planning:review-plan`, `/agterm:webrev`, `revdiff:revdiff`, `/agterm:handoff`, or starts implementing when ready.
 
 ## Key principles
 
