@@ -16,6 +16,7 @@ from unittest import mock
 SCRIPT = Path(__file__).resolve().parent.parent / "plugins" / "agterm" / "scripts" / "webrev.py"
 SPEC = importlib.util.spec_from_file_location("webrev", SCRIPT)
 webrev = importlib.util.module_from_spec(SPEC)
+sys.modules["webrev"] = webrev
 SPEC.loader.exec_module(webrev)
 PageData = webrev.PageData
 ReviewOptions = webrev.ReviewOptions

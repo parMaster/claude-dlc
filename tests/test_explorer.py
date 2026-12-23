@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+"""Checks for explorer.py: what it reads from Git, what it refuses, and when it stops."""
+
+import hashlib
+import http.client
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+from urllib.parse import urlencode
+
+SCRIPTS = Path(__file__).resolve().parent.parent / "plugins" / "agterm" / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import explorer  # noqa: E402
+
+POLL = 0.2
+
+# state lives in files next to the fake: "page" holds what tree reports, "busy" refuses an open, "log" keeps the calls
+FAKE_AGTERMCTL = """#!/bin/bash
+D="$(dirname "$0")"
+echo "$*" >> "$D/log"
+case "$*" in
+  "session overlay open"*)
+    if [ -e "$D/busy" ]; then echo '{"ok":false,"error":"overlay already open"}'; exit 1; fi
+    echo '{"htmlOverlays":[{"id":"PAGE-1"}]}' > "$D/page"
+    echo '{"ok":true,"result":{"pageID":"PAGE-1"}}';;
+  "session overlay close"*) echo '{}' > "$D/page";;
+  "session hud"*) [ ! -e "$D/busy" ];;
+  "window list"*) echo '{"result":{"windows":[{"id":"W1","open":true},{"id":"W2","open":true},{"id":"W3","open":false}]}}';;
+  *"--window W2"*) cat "$D/page";;
+  "tree"*) if [ -e "$D/other-window" ]; then echo '{}'; else cat "$D/page"; fi;;
+esac
+"""
+
+
+class RepoCase(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(os.path.realpath(tmp.name))
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        self.git("init", "-q", "-b", "main")
+        self.root = str(self.repo)
+
+    def git(self, *args: str) -> None:
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", *args],
+                       cwd=self.repo, check=True, capture_output=True)
+
+    def write(self, name: str, body: object) -> None:
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(body if isinstance(body, bytes) else str(body).encode())
+
+    def commit(self, **files: str) -> None:
+        for name, body in files.items():
+            self.write(name, body)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "x")
+
+    def rows(self, path: str, group: str, old: str = "") -> list:
+        return [r for h in explorer.diff(self.root, path, old, group)["hunks"] for r in h["rows"]]
+
+
+class TestGit(RepoCase):
+    def test_tree_marks_changes_and_hides_ignored(self) -> None:
+        self.write(".gitignore", "*.log\nbuild/\n")
+        for name in ("a b.txt", "naïve.md", "src/x.go", "gone.txt"):
+            self.write(name, "one\n")
+        self.commit()
+        self.write("a b.txt", "two\n")
+        self.write("naïve.md", "two\n")
+        self.git("add", "naïve.md")
+        self.write("new ü.txt", "n\n")
+        self.write("debug.log", "x")
+        self.write("build/out.bin", "x")
+        (self.repo / "gone.txt").unlink()
+        got = explorer.tree(self.root)
+        self.assertEqual(got["files"], sorted([".gitignore", "a b.txt", "gone.txt", "naïve.md", "new ü.txt", "src/x.go"]))
+        self.assertEqual(got["unstaged"], [{"path": "a b.txt", "mark": "M"}, {"path": "gone.txt", "mark": "D"}])
+        self.assertEqual(got["staged"], [{"path": "naïve.md", "mark": "M"}])
+        self.assertEqual(got["untracked"], [{"path": "new ü.txt", "mark": "?"}])
+        self.assertEqual((got["branch"], got["root"]), ("main", "repo"))
+        # ignored files come only from the per-folder listing, and .git never does
+        listed = explorer.folder(self.root, "")["entries"]
+        self.assertIn({"name": "debug.log", "dir": False}, listed)
+        self.assertIn({"name": "build", "dir": True}, listed)
+        self.assertNotIn(".git", [e["name"] for e in listed])
+        self.assertEqual(explorer.folder(self.root, "build")["entries"], [{"name": "out.bin", "dir": False}])
+
+    def test_partly_staged_file_has_two_diffs(self) -> None:
+        self.commit(**{"a.txt": "one\n"})
+        self.write("a.txt", "one\ntwo\n")
+        self.git("add", "a.txt")
+        self.write("a.txt", "one\ntwo\nthree\n")
+        got = explorer.tree(self.root)
+        self.assertEqual((got["staged"], got["unstaged"]), ([{"path": "a.txt", "mark": "M"}],) * 2)
+        self.assertEqual(self.rows("a.txt", "staged"), [[" ", 1, 1, "one"], ["+", 0, 2, "two"]])
+        self.assertEqual(self.rows("a.txt", "unstaged"), [[" ", 1, 1, "one"], [" ", 2, 2, "two"], ["+", 0, 3, "three"]])
+
+    def open_all(self) -> dict:
+        """Open every entry of the change lists and return what each showed."""
+        got = explorer.tree(self.root)
+        shown = {}
+        for group in ("staged", "unstaged", "untracked"):
+            for e in got[group]:
+                explorer.file_text(self.root, e["path"])
+                shown[group, e["path"], e["mark"]] = explorer.diff(self.root, e["path"], e.get("old", ""), group)
+        return shown
+
+    def test_every_kind_of_change_opens(self) -> None:
+        self.commit(**{"del.txt": "bye\n", "old.txt": "1\n2\n3\n4\n5\n", "bin": "x"})
+        self.git("mv", "old.txt", "moved.txt")
+        self.git("rm", "-q", "del.txt")
+        self.write("new.txt", "hi\n")
+        self.git("add", "new.txt")
+        self.write("bin", b"\0\1\2")
+        self.write("loose.txt", "a\nb\n")
+        self.write("*.txt", "a name that is also a pattern\n")
+        self.write("empty", "")
+        got = self.open_all()
+        self.assertEqual(got["staged", "del.txt", "D"]["hunks"][0]["rows"], [["-", 1, 0, "bye"]])
+        self.assertEqual(got["staged", "new.txt", "A"]["hunks"][0]["rows"], [["+", 0, 1, "hi"]])
+        self.assertEqual(got["staged", "moved.txt", "R"], {"notes": ["rename from old.txt", "rename to moved.txt"], "hunks": []})
+        self.assertEqual(got["unstaged", "bin", "M"]["notes"], ["Binary file, no text to compare."])
+        self.assertEqual(got["untracked", "loose.txt", "?"]["hunks"][0]["rows"], [["+", 0, 1, "a"], ["+", 0, 2, "b"]])
+        self.assertEqual(len(got["untracked", "*.txt", "?"]["hunks"][0]["rows"]), 1)
+        self.assertEqual(got["untracked", "empty", "?"]["hunks"], [])
+        self.assertIn("not in the working tree", explorer.file_text(self.root, "del.txt")["message"])
+
+    def test_repo_without_commits(self) -> None:
+        self.assertEqual(explorer.tree(self.root)["files"], [])
+        self.write("a.txt", "one\n")
+        self.git("add", "a.txt")
+        self.write("a.txt", "two\n")
+        self.write("b.txt", "b\n")
+        got = self.open_all()
+        self.assertEqual(got["staged", "a.txt", "A"]["hunks"][0]["rows"], [["+", 0, 1, "one"]])
+        self.assertEqual(got["unstaged", "a.txt", "M"]["hunks"][0]["rows"], [["-", 1, 0, "one"], ["+", 0, 1, "two"]])
+        self.assertEqual(got["untracked", "b.txt", "?"]["hunks"][0]["rows"], [["+", 0, 1, "b"]])
+        self.assertEqual(explorer.tree(self.root)["branch"], "main")
+
+    def test_conflict_opens(self) -> None:
+        self.commit(**{"a.txt": "base\n"})
+        self.git("checkout", "-qb", "side")
+        self.commit(**{"a.txt": "side\n"})
+        self.git("checkout", "-q", "main")
+        self.commit(**{"a.txt": "main\n"})
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.git("merge", "side")
+        self.assertEqual(explorer.tree(self.root)["files"], ["a.txt"])
+        self.assertIn(["+", 0, 1, "<<<<<<< HEAD"], self.open_all()["unstaged", "a.txt", "U"]["hunks"][0]["rows"])
+
+    def test_diff_ignores_user_config(self) -> None:
+        self.commit(**{"a.txt": "one\n"})
+        self.write("a.txt", "two\n")
+        self.git("config", "diff.external", "/usr/bin/false")
+        self.git("config", "color.diff", "always")
+        self.git("config", "diff.noprefix", "true")
+        self.assertEqual(self.rows("a.txt", "unstaged"), [["-", 1, 0, "one"], ["+", 0, 1, "two"]])
+
+    def test_diff_lines_that_look_like_headers(self) -> None:
+        self.commit(**{"a.sql": "-- x\n@@ -1 +1 @@\nend"})
+        self.write("a.sql", "++ y\nend\n")
+        self.assertEqual(self.rows("a.sql", "unstaged"), [
+            ["-", 1, 0, "-- x"], ["-", 2, 0, "@@ -1 +1 @@"], ["-", 3, 0, "end"], ["\\", 0, 0, "No newline at end of file"],
+            ["+", 0, 1, "++ y"], ["+", 0, 2, "end"]])
+
+    def test_huge_and_binary_files_give_a_message(self) -> None:
+        self.commit(**{"a.txt": "x\n"})
+        self.write("a.txt", "line\n" * 300_000)
+        self.write("big.txt", "line\n" * 300_000)
+        self.write("pic.png", b"\x89PNG\0\0")
+        self.assertIn("Too large", explorer.file_text(self.root, "a.txt")["message"])
+        self.assertIn("too large", explorer.diff(self.root, "a.txt", "", "unstaged")["message"])
+        self.assertIn("Too large", explorer.diff(self.root, "big.txt", "", "untracked")["message"])
+        self.assertIn("Binary", explorer.file_text(self.root, "pic.png")["message"])
+        self.assertIn("folder", explorer.file_text(self.root, ".")["message"])
+
+    def test_browsing_leaves_the_index_alone(self) -> None:
+        self.commit(**{"a.txt": "one\n", "b.txt": "two\n"})
+        # a changed mtime with the same content is what makes a plain "git status" rewrite the index
+        os.utime(self.repo / "a.txt", (1, 1))
+        self.write("b.txt", "three\n")
+        index = self.repo / ".git" / "index"
+        before = (hashlib.sha256(index.read_bytes()).hexdigest(), index.stat().st_mtime_ns)
+        self.open_all()
+        explorer.folder(self.root, "")
+        self.assertEqual((hashlib.sha256(index.read_bytes()).hexdigest(), index.stat().st_mtime_ns), before)
+
+
+class TestServer(RepoCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.commit(**{"a.txt": "one\n"})
+        (self.tmp / "secret").write_text("secret")
+        (self.repo / "out").symlink_to(self.tmp / "secret")
+        (self.repo / "outdir").symlink_to(self.tmp)
+        (self.repo / "in").symlink_to("a.txt")
+        self.server = explorer.Server(self.root, explorer.Overlay("S", "PAGE-1"))
+        self.addCleanup(self.server.server_close)
+        threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
+        self.addCleanup(self.server.shutdown)
+
+    def ask(self, name: str, query: object = None, token: object = None, host: str = "", method: str = "GET") -> tuple:
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=5)
+        self.addCleanup(conn.close)
+        path = f"/{self.server.token if token is None else token}/{name}" + (f"?{urlencode(query)}" if query else "")
+        conn.request(method, path, headers={"Host": host or self.server.host})
+        res = conn.getresponse()
+        return res.status, res.read().decode()
+
+    def test_serves_page_and_data(self) -> None:
+        code, page = self.ask("")
+        self.assertEqual(code, 200)
+        self.assertNotIn("__WEBREV_", page)
+        self.assertEqual(json.loads(self.ask("tree")[1])["untracked"][0], {"path": "in", "mark": "?"})
+        for path in ("a.txt", "in"):
+            self.assertEqual(self.ask("file", {"path": path}), (200, '{"text": "one\\n"}'))
+        self.assertEqual(self.ask("nope")[0], 404)
+        self.assertEqual(self.ask("diff", {"path": "a.txt", "group": "x"})[0], 404)
+
+    def test_listens_on_loopback_only(self) -> None:
+        self.assertEqual(self.server.server_address[0], "127.0.0.1")
+
+    def test_refuses_strangers(self) -> None:
+        for name in ("", "tree", "file"):
+            for token in ("", "wrong", self.server.token[:-1], "é"):
+                self.assertEqual(self.ask(name, token=token.encode("utf-8").decode("latin-1") if token != "é" else "%C3%A9")[0], 403)
+            for host in ("evil.example", "localhost", f"evil.example:{self.server.server_address[1]}"):
+                self.assertEqual(self.ask(name, host=host)[0], 403)
+        self.assertEqual(self.ask("close", token="wrong", method="POST")[0], 403)
+
+    def test_refuses_paths_outside_the_repo(self) -> None:
+        for path in ("../secret", "x/../../secret", str(self.tmp / "secret"), "out", "outdir/secret", "outdir", ".git/config",
+                     ".GIT/config", "a\0b", ""):
+            for name, extra in (("file", {}), ("diff", {"group": "untracked"}), ("diff", {"group": "staged"}), ("folder", {})):
+                if name == "folder" and not path:
+                    continue  # the repo's own top folder
+                code, body = self.ask(name, {"path": path, **extra})
+                self.assertEqual(code, 403, (name, path))
+                self.assertNotIn("secret", body)
+        self.assertEqual(self.ask("diff", {"path": "a.txt", "old": "../secret", "group": "staged"})[0], 403)
+
+    def test_close_closes_only_its_own_page(self) -> None:
+        for tree, want in (('{"htmlOverlays":[{"id":"PAGE-1"}]}', 1), ('{"htmlOverlays":[{"id":"OTHER"}]}', 0)):
+            with mock.patch.object(explorer.webrev, "agtermctl") as m:
+                m.side_effect = lambda *a, tree=tree: subprocess.CompletedProcess(a, 0, tree if a[0] == "tree" else '{"result":{"windows":[]}}', "")
+                self.assertEqual(self.ask("close", method="POST")[0], 200)
+                deadline = time.time() + 3
+                closes: list = []
+                while time.time() < deadline and len(closes) < max(want, 1):
+                    closes = [c for c in m.call_args_list if c.args[:3] == ("session", "overlay", "close")]
+                    if not want and m.call_count >= 2:
+                        break
+                    time.sleep(0.02)
+                self.assertEqual(len(closes), want)
+
+
+class TestLifecycle(RepoCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        ctl = self.bin / "agtermctl"
+        ctl.write_text(FAKE_AGTERMCTL)
+        ctl.chmod(0o755)
+
+    def start(self, folder: Path) -> subprocess.Popen:
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("AGTERM", "AGT_", "WEBREV_"))}
+        env.update(AGTERMCTL=str(self.bin / "agtermctl"), AGT_SESSION_ID="S", AGT_SESSION_PWD=str(folder), AGT_SOCKET="/tmp/a b.sock")
+        run = f"import sys; sys.path.insert(0, sys.argv[1]); import explorer; explorer.POLL_SECONDS = {POLL}; sys.exit(explorer.main())"
+        proc = subprocess.Popen([sys.executable, "-c", run, str(SCRIPTS)], env=env, cwd="/", stderr=subprocess.DEVNULL)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        return proc
+
+    def log(self) -> str:
+        path = self.bin / "log"
+        return path.read_text() if path.exists() else ""
+
+    def wait_for(self, text: str) -> None:
+        deadline = time.time() + 10
+        while text not in self.log():
+            self.assertLess(time.time(), deadline, f"no {text!r} in {self.log()!r}")
+            time.sleep(0.05)
+
+    def test_stops_after_the_overlay_closes(self) -> None:
+        sub = self.repo / "sub"
+        sub.mkdir()
+        proc = self.start(sub)
+        self.wait_for("tree --json")
+        self.assertRegex(self.log(), r"session overlay open --url http://127\.0\.0\.1:\d+/\S+/ --js --chromeless --size-percent 95 "
+                                     r"--target S --json --socket /tmp/a b\.sock")
+        # hidden, then moved out of the frontmost window: the page still exists, so the server must stay
+        (self.bin / "page").write_text('{"htmlOverlays":[{"id":"PAGE-1","hidden":true}]}')
+        (self.bin / "other-window").touch()
+        self.wait_for("tree --json --window W2")
+        with self.assertRaises(subprocess.TimeoutExpired):
+            proc.wait(POLL * 5)
+        self.assertNotIn("--window W3", self.log())
+        (self.bin / "page").write_text("{}")
+        self.assertEqual(proc.wait(6), 0)
+
+    def test_stops_when_agterm_is_gone(self) -> None:
+        overlay = explorer.Overlay("S", "PAGE-1")
+        down = subprocess.CompletedProcess([], 1, "", "cannot connect")
+        with mock.patch.object(explorer.webrev, "agtermctl", return_value=down) as m, mock.patch("time.sleep"):
+            overlay.wait_closed()
+        self.assertEqual(m.call_count, 2 * explorer.MAX_FAILED_POLLS)
+
+    def test_outside_a_repo_shows_a_message(self) -> None:
+        for folder in (self.tmp, self.tmp / "missing"):
+            self.assertEqual(self.start(folder).wait(10), 1)
+        self.assertEqual(self.log().count("session hud open Code explorer: not a Git repo --hide-after 4 --target S"), 2)
+        self.assertNotIn("overlay open", self.log())
+
+    def test_open_overlay_shows_a_message(self) -> None:
+        (self.bin / "busy").touch()
+        self.assertEqual(self.start(self.repo).wait(10), 1)
+        # the HUD is refused while an overlay holds its slot, so the message falls back to a dialog
+        self.assertRegex(self.log(), r"ask Code explorer: close the open overlay first .* --button ok=OK --no-block --target S")
+
+
+if __name__ == "__main__":
+    unittest.main()

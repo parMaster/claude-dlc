@@ -1,0 +1,524 @@
+<!doctype html>
+<html data-style="__WEBREV_STYLE__">
+<head>
+<meta charset="utf-8">
+<title>__WEBREV_TITLE__</title>
+<style>
+/*__WEBREV_SHARED_CSS__*/
+html, body { height: 100%; }
+body { display: grid; grid-template: 32px minmax(0, 1fr) 24px / clamp(180px, 24%, 380px) minmax(0, 1fr); }
+header, footer { grid-column: 1 / -1; }
+header .path, header button, header #branch { font-size: 13px; }
+header #branch { color: var(--muted); white-space: nowrap; }
+header button.on { background: color-mix(in srgb, var(--accent) 30%, var(--bar)); }
+#side, #main { overflow: auto; outline: none; position: relative; }
+#side { border-right: 1px solid var(--hairline); padding: 6px 0; font-size: 14px; line-height: 24px; user-select: none; -webkit-user-select: none; }
+.row { display: flex; gap: 6px; padding: 0 10px; cursor: pointer; white-space: pre; }
+.row:hover { background: var(--hover); }
+.row .tw { flex: none; width: 1ch; color: var(--muted); }
+.row .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.row .mk { flex: none; font-weight: 700; color: var(--warn); }
+.row .mk.A, .row .mk.q { color: var(--done); }
+.row .mk.D, .row .mk.U { color: var(--bad); }
+.row.ign { color: var(--faint); }
+.row.shown .nm { color: var(--h1); }
+.row.sel { background: color-mix(in srgb, var(--fg) 7%, transparent); }
+#side.focus .row.sel { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.head { padding: 6px 10px 0; color: var(--muted); font-size: 13px; }
+footer { display: flex; gap: 14px; align-items: center; padding: 0 12px; overflow: hidden; white-space: nowrap;
+  font-size: 13px; color: var(--muted); background: var(--bar); border-top: 1px solid var(--hairline); }
+footer b { font-weight: 400; color: var(--fg); }
+
+#sheet { min-height: 100%; }
+html:not([data-style="terminal"]) #doc { font-size: 17px; }
+#doc pre.code { font-size: 16px; }
+#main .cur { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+#main.focus .cur { background: var(--current); }
+/* the line number is the row's own absolutely placed content: it sits in the rail without any layout code */
+#doc [data-ls]::before {
+  content: attr(data-ls); position: absolute; left: 0; width: calc(var(--rail) - 14px); margin-top: 4px; text-align: right;
+  font: 13px/16px var(--mono); color: var(--faint); font-variant-numeric: tabular-nums; pointer-events: none;
+}
+#doc h1[data-ls]::before { margin-top: 8px; }
+#doc h2[data-ls]::before { margin-top: 6px; }
+#doc hr[data-ls]::before { margin-top: -8px; }
+#doc .cl[data-ls]::before { margin-top: 3px; }
+#doc.flat { padding: 8px 0 24px; }
+#doc.flat pre.code { margin: 0; padding: 0; border-radius: 0; background: none; overflow: visible; }
+#doc.flat .cl { padding: 0 16px 0 calc(var(--rail) + 14px); }
+.nowrap #doc.flat pre.code { width: max-content; min-width: 100%; }
+.nowrap pre.code .cl { white-space: pre; }
+
+#sheet:has(.diff) { --rail: 104px; }
+#doc .diff .cl[data-ls]::before { content: attr(data-old); width: 44px; }
+#doc .diff .cl[data-ls]::after {
+  content: attr(data-new); position: absolute; top: 0; left: 48px; width: 44px; margin-top: 3px; text-align: right;
+  font: 13px/16px var(--mono); color: var(--faint);
+}
+#doc.flat .diff .cl { position: relative; padding-left: calc(var(--rail) + 14px + 2ch); text-indent: -2ch; }
+.diff .sg { display: inline-block; width: 2ch; text-indent: 0; user-select: none; -webkit-user-select: none; color: var(--muted); }
+.diff .add { background: color-mix(in srgb, var(--chg) 13%, transparent); }
+.diff .del { background: color-mix(in srgb, var(--bad) 13%, transparent); }
+#main .diff .add.cur { background: color-mix(in srgb, var(--chg) 26%, transparent); }
+#main .diff .del.cur { background: color-mix(in srgb, var(--bad) 26%, transparent); }
+.diff .hh, .diff .eof { padding: 2px 16px 2px calc(var(--rail) + 14px); color: var(--muted); }
+.diff .hh { margin: 8px 0 2px; background: var(--tint); }
+.what { padding: 0 16px 8px; color: var(--muted); font-size: 14px; }
+.msg { padding: 32px; color: var(--muted); }
+.toc-panel { width: min(760px, 90vw); font-size: 16px; }
+.toc-q { font-size: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <span class="path" id="path"><span class="dir"></span><span class="base"></span></span>
+  <span id="error"></span>
+  <span class="spacer"></span>
+  <span id="branch"></span>
+  <button type="button" id="files-tab">Files</button>
+  <button type="button" id="changes-tab">Changes <span class="n">0</span></button>
+  <button type="button" id="close-btn" title="close">✕</button>
+</header>
+<div id="side"></div>
+<div id="main"><div id="sheet"><div id="doc"></div></div></div>
+<footer>
+  <span><b>tab</b> pane</span><span><b>/</b> find file</span>
+  <span><b>c</b> changes</span><span><b>d</b> diff</span><span><b>s</b> source</span><span><b>i</b> ignored</span>
+  <span><b>w</b> wrap</span><span><b>r</b> refresh</span><span><b>q</b> close</span>
+</footer>
+<div id="toc" hidden><div class="toc-panel"><input class="toc-q" type="text" placeholder="find file" autocomplete="off" spellcheck="false"><div class="toc-list"></div></div></div>
+<script type="application/json" id="page-data">__WEBREV_DATA__</script>
+<script>/*__WEBREV_MARKDOWN_IT__*/</script>
+<script>/*__WEBREV_HIGHLIGHT__*/</script>
+<script>/*__WEBREV_SHARED_JS__*/</script>
+<script>
+(() => {
+  const {applyTheme, esc, highlightLines, codeHTML, renderMarkdown, fuzzy} = webrevShared;
+  applyTheme(JSON.parse(document.getElementById('page-data').textContent));
+  const $ = (id) => document.getElementById(id);
+  const side = $('side');
+  const main = $('main');
+  const doc = $('doc');
+
+  // a repo with more files than this outside vendor/ starts with its folders folded
+  const UNFOLD_LIMIT = 1000;
+  // highlighting a file above this size takes long enough to feel like a hang
+  const HIGHLIGHT_LIMIT = 400000;
+  const FOUND_LIMIT = 100;
+
+  let repo = {root: '', branch: '', files: [], staged: [], unstaged: [], untracked: []};
+  let known = new Set();
+  let top = null;                    // the folder tree: {path, name, dirs: Map, files: []}
+  let unfolded = null;               // paths of the unfolded folders
+  let tab = 'files';
+  let ignored = false;
+  const listed = new Map();          // folder path → its entries on disk, loaded while ignored files are shown
+  let rows = [];                     // what the sidebar shows, headings left out
+  let sel = 0;
+  let pane = 'side';
+  let view = null;                   // what the main pane shows: {path, group?, old?, source?, line?}
+  let shown = '';                    // the reply on screen, so an unchanged file is not drawn again
+  let blocks = [];
+  let cur = -1;
+
+  const showError = (e) => { $('error').textContent = e ? String(e.message || e) : ''; };
+  const ask = async (name, params) => {
+    const res = await fetch(name + (params ? '?' + new URLSearchParams(params) : ''));
+    const text = await res.text();
+    if (!res.ok) return {message: JSON.parse(text).error, text: undefined};
+    return JSON.parse(text);
+  };
+
+  // sidebar
+  const dirOf = (path) => path.slice(0, path.lastIndexOf('/') + 1);
+  const baseOf = (path) => path.slice(path.lastIndexOf('/') + 1);
+  const isVendor = (path) => /(^|\/)vendor(\/|$)/.test(path);
+  const buildTree = () => {
+    top = {path: '', name: '', dirs: new Map(), files: []};
+    const byPath = new Map([['', top]]);
+    const folder = (path) => {
+      const have = byPath.get(path);
+      if (have) return have;
+      const at = path.lastIndexOf('/');
+      const node = {path, name: path.slice(at + 1), dirs: new Map(), files: []};
+      byPath.set(path, node);
+      folder(at < 0 ? '' : path.slice(0, at)).dirs.set(node.name, node);
+      return node;
+    };
+    for (const f of repo.files) {
+      const at = f.lastIndexOf('/');
+      folder(at < 0 ? '' : f.slice(0, at)).files.push(f);
+    }
+    if (unfolded) return;
+    const own = repo.files.filter((f) => !isVendor(f)).length;
+    unfolded = new Set(own > UNFOLD_LIMIT ? [] : Array.from(byPath.keys()).filter((p) => p && !isVendor(p)));
+  };
+  const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  const fileRows = () => {
+    const marks = new Map();
+    // the working tree's mark wins over the staged one, since it is the newer change
+    for (const e of [...repo.staged, ...repo.unstaged, ...repo.untracked]) marks.set(e.path, e.mark);
+    const out = [];
+    const walk = (node, depth, ign) => {
+      const dirs = Array.from(node.dirs.values()).map((d) => ({name: d.name, node: d, ign}));
+      const files = node.files.map((f) => ({name: baseOf(f), path: f, ign}));
+      if (ignored) {
+        for (const e of listed.get(node.path) || []) {
+          const path = (node.path ? node.path + '/' : '') + e.name;
+          if (e.dir && !node.dirs.has(e.name)) dirs.push({name: e.name, node: {path, name: e.name, dirs: new Map(), files: []}, ign: true});
+          if (!e.dir && !known.has(path)) files.push({name: e.name, path, ign: true});
+        }
+      }
+      for (const d of dirs.sort(byName)) {
+        const open = unfolded.has(d.node.path);
+        out.push({dir: true, path: d.node.path, name: d.name, depth, open, ign: d.ign});
+        if (open) walk(d.node, depth + 1, d.ign);
+      }
+      for (const f of files.sort(byName)) out.push({path: f.path, name: f.name, depth, mark: marks.get(f.path), ign: f.ign});
+    };
+    walk(top, 0, false);
+    return out;
+  };
+  const changeRows = () => {
+    const out = [];
+    for (const group of ['staged', 'unstaged', 'untracked']) {
+      repo[group].forEach((e, i) => out.push({...e, group, name: e.path, depth: 0, first: i === 0}));
+    }
+    return out;
+  };
+  const isShown = (r) => !!view && !r.dir && r.path === view.path && (tab === 'files' || !view.group || r.group === view.group);
+  const rowHTML = (r, i) => {
+    const head = r.first ? '<div class="head">' + r.group[0].toUpperCase() + r.group.slice(1) + ' ' + repo[r.group].length + '</div>' : '';
+    const mark = r.mark ? '<span class="mk ' + (r.mark === '?' ? 'q' : r.mark) + '">' + esc(r.mark) + '</span>' : '';
+    return head + '<div class="row' + (r.ign ? ' ign' : '') + (isShown(r) ? ' shown' : '') + '" data-i="' + i + '" title="' + esc((r.old ? r.old + ' → ' : '') + r.path) +
+      '" style="padding-left:' + (10 + r.depth * 14) + 'px">' + (tab === 'files' ? '<span class="tw">' + (r.dir ? (r.open ? '▾' : '▸') : '') + '</span>' : '') +
+      '<span class="nm">' + esc(r.name) + '</span>' + mark + '</div>';
+  };
+  const keyOf = (r) => (r ? (r.group || '') + ':' + r.path : '');
+  const select = (i, scroll = true) => {
+    const old = side.querySelector('.row.sel');
+    if (old) old.classList.remove('sel');
+    sel = Math.max(0, Math.min(i, rows.length - 1));
+    const el = side.querySelector('.row[data-i="' + sel + '"]');
+    if (!el) return;
+    el.classList.add('sel');
+    if (scroll) el.scrollIntoView({block: 'nearest'});
+  };
+  const drawSide = (key = keyOf(rows[sel]), scroll = false) => {
+    rows = tab === 'files' ? fileRows() : changeRows();
+    side.innerHTML = rows.map(rowHTML).join('') || '<div class="head">' + (tab === 'files' ? 'No files' : 'No changes') + '</div>';
+    const at = rows.findIndex((r) => keyOf(r) === key);
+    select(at < 0 ? sel : at, scroll);
+  };
+  const setTab = (name) => {
+    tab = name;
+    $('files-tab').classList.toggle('on', tab === 'files');
+    $('changes-tab').classList.toggle('on', tab === 'changes');
+    const group = view && (view.group || ['unstaged', 'staged', 'untracked'].find((g) => repo[g].some((e) => e.path === view.path)));
+    drawSide(view ? (tab === 'changes' ? group || '' : '') + ':' + view.path : '', true);
+  };
+  const listFolders = async () => {
+    const want = ['', ...unfolded].filter((p) => !listed.has(p));
+    await Promise.all(want.map(async (p) => listed.set(p, (await ask('folder', {path: p})).entries || [])));
+  };
+  const fold = async (r, open) => {
+    if (open) unfolded.add(r.path); else unfolded.delete(r.path);
+    if (open && ignored) await listFolders();
+    drawSide(keyOf(r));
+  };
+  const unfoldTo = (path) => {
+    for (let at = path.indexOf('/'); at >= 0; at = path.indexOf('/', at + 1)) unfolded.add(path.slice(0, at));
+  };
+
+  // main pane
+  const NAMES = {Makefile: 'makefile', GNUmakefile: 'makefile', '.bashrc': 'bash', '.bash_profile': 'bash', '.zshrc': 'bash', '.zshenv': 'bash', '.zprofile': 'bash'};
+  const langOf = (path) => {
+    const base = baseOf(path);
+    if (NAMES[base]) return NAMES[base];
+    const ext = base.includes('.') ? base.slice(base.lastIndexOf('.') + 1).toLowerCase() : '';
+    return ext && hljs.getLanguage(ext) ? ext : '';
+  };
+  const isMarkdown = (path) => /\.(md|markdown|mdx)$/i.test(path);
+  // every line of code or diff names its file, line and side, so a line can be addressed from outside its view
+  const diffHTML = (reply) => {
+    const size = reply.hunks.reduce((n, h) => n + h.rows.reduce((m, r) => m + r[3].length, 0), 0);
+    const lang = size > HIGHLIGHT_LIMIT ? '' : langOf(view.path);
+    const out = reply.notes.length ? ['<div class="what">' + reply.notes.map(esc).join(' · ') + '</div>'] : [];
+    for (const h of reply.hunks) {
+      // each side is highlighted as a whole, or a string or comment over several lines would lose its color
+      const sideOf = (skip) => highlightLines(h.rows.filter((r) => r[0] !== skip && r[0] !== '\\').map((r) => r[3]).join('\n'), lang);
+      const olds = sideOf('+');
+      const news = sideOf('-');
+      let o = 0;
+      let n = 0;
+      if (h.header) out.push('<div class="hh">' + esc(h.header) + '</div>');
+      for (const [sign, oldLine, newLine, text] of h.rows) {
+        if (sign === '\\') { out.push('<div class="eof">' + esc(text) + '</div>'); continue; }
+        const html = sign === '-' ? olds[o] : news[n];
+        if (sign !== '+') o++;
+        if (sign !== '-') n++;
+        const removed = sign === '-';
+        const line = removed ? oldLine : newLine;
+        out.push('<div class="cl' + (removed ? ' del' : sign === '+' ? ' add' : '') + '" data-file="' + esc(removed && view.old ? view.old : view.path) +
+          '" data-side="' + (removed ? 'old' : 'new') + '" data-ls="' + line + '" data-le="' + line + '" data-old="' + (oldLine || '') +
+          '" data-new="' + (newLine || '') + '"><span class="sg">' + sign + '</span>' + html + '</div>');
+      }
+    }
+    return '<pre class="code diff">' + out.join('') + '</pre>';
+  };
+  const setCur = (i, block = 'nearest') => {
+    if (blocks[cur]) blocks[cur].classList.remove('cur');
+    cur = Math.max(0, Math.min(i, blocks.length - 1));
+    if (!blocks[cur]) return;
+    blocks[cur].classList.add('cur');
+    if (block) blocks[cur].scrollIntoView({block});
+  };
+  const goLine = (line) => {
+    let at = blocks.findIndex((b) => Number(b.dataset.ls) <= line && Number(b.dataset.le) >= line);
+    if (at < 0) at = blocks.findIndex((b) => Number(b.dataset.ls) >= line);
+    setCur(at < 0 ? blocks.length - 1 : at, 'center');
+  };
+  const draw = (reply) => {
+    doc.className = 'flat';
+    if (reply.message !== undefined) doc.innerHTML = '<div class="msg">' + esc(reply.message) + '</div>';
+    else if (reply.hunks) doc.innerHTML = diffHTML(reply);
+    else if (isMarkdown(view.path) && !view.source) { doc.className = ''; doc.innerHTML = renderMarkdown(reply.text); }
+    else doc.innerHTML = codeHTML(reply.text, 1, reply.text.length > HIGHLIGHT_LIMIT ? '' : langOf(view.path));
+    blocks = Array.from(doc.querySelectorAll('[data-ls]'));
+    if (!reply.hunks) for (const b of blocks) { b.dataset.file = view.path; b.dataset.side = 'new'; }
+    cur = -1;
+  };
+  const load = (v) => (v.group ? ask('diff', {path: v.path, old: v.old || '', group: v.group}) : ask('file', {path: v.path}));
+  const show = async (next) => {
+    view = next;
+    const reply = await load(next);
+    // a slower answer must not replace a file opened after it
+    if (view !== next) return;
+    showError('');
+    shown = JSON.stringify(reply);
+    $('path').querySelector('.dir').textContent = repo.root + '/' + dirOf(next.path);
+    $('path').querySelector('.base').textContent = baseOf(next.path) + (next.group ? ' (' + next.group + ')' : '');
+    draw(reply);
+    main.scrollTo(0, 0);
+    if (next.line) goLine(next.line); else setCur(0, '');
+    for (const el of side.querySelectorAll('.row')) el.classList.toggle('shown', isShown(rows[el.dataset.i]));
+    // d changes what is shown without a move in the sidebar, so the selection follows it
+    const at = tab === 'changes' && next.group ? rows.findIndex(isShown) : -1;
+    if (at >= 0) select(at);
+  };
+  const open = (next) => show(next).catch(showError);
+  const openRow = (r) => {
+    if (!r) return;
+    if (r.dir) fold(r, !r.open).catch(showError);
+    else open({path: r.path, group: r.group, old: r.old});
+  };
+  const openFile = (path, line) => {
+    unfoldTo(path);
+    if (tab === 'files') drawSide(':' + path, true);
+    open({path, line});
+  };
+  // d walks file → unstaged diff → staged diff → file, through the ones that exist
+  const nextDiff = () => {
+    if (!view) return;
+    const line = blocks[cur] && blocks[cur].dataset.side === 'new' ? Number(blocks[cur].dataset.ls) : 0;
+    const stops = [{path: view.path, line}];
+    for (const group of ['unstaged', 'staged', 'untracked']) {
+      const e = repo[group].find((x) => x.path === view.path);
+      if (e) stops.push({path: e.path, old: e.old, group, line});
+    }
+    if (stops.length === 1 && !view.group) { showError('no changes in this file'); return; }
+    open(stops[(stops.findIndex((s) => s.group === view.group) + 1) % stops.length]);
+  };
+
+  // a refresh keeps the open file, the scroll position and the unfolded folders
+  const refresh = async () => {
+    const data = await ask('tree');
+    if (!data.files) throw new Error(data.message);
+    repo = data;
+    known = new Set(repo.files);
+    buildTree();
+    listed.clear();
+    if (ignored) await listFolders();
+    document.title = repo.root;
+    $('branch').textContent = repo.branch;
+    $('changes-tab').querySelector('.n').textContent = repo.staged.length + repo.unstaged.length + repo.untracked.length;
+    const y = side.scrollTop;
+    drawSide();
+    side.scrollTop = y;
+    const now = view;
+    if (!now) return;
+    const reply = await load(now);
+    if (view !== now || JSON.stringify(reply) === shown) return;
+    shown = JSON.stringify(reply);
+    const at = main.scrollTop;
+    const line = cur;
+    draw(reply);
+    setCur(line, '');
+    main.scrollTop = at;
+  };
+  let refreshing = null;
+  const refreshNow = () => {
+    refreshing = refreshing || refresh().then(() => showError('')).catch(showError).finally(() => { refreshing = null; });
+    return refreshing;
+  };
+
+  const setPane = (name) => {
+    pane = name;
+    side.classList.toggle('focus', pane === 'side');
+    main.classList.toggle('focus', pane === 'main');
+  };
+  const close = () => {
+    // the web view may refuse to close itself, and then the server closes the overlay
+    setTimeout(() => fetch('close', {method: 'POST'}).catch(showError), 200);
+    window.close();
+  };
+
+  // file finder
+  const finder = $('toc');
+  const query = finder.querySelector('.toc-q');
+  const list = finder.querySelector('.toc-list');
+  let found = [];
+  let pick = 0;
+  const setPick = (i) => {
+    pick = Math.max(0, Math.min(i, found.length - 1));
+    Array.from(list.children).forEach((el, n) => el.classList.toggle('sel', n === pick));
+    if (list.children[pick]) list.children[pick].scrollIntoView({block: 'nearest'});
+  };
+  const find = () => {
+    const q = query.value.trim();
+    if (!q) found = repo.files.slice(0, FOUND_LIMIT).map((path) => ({path, pos: []}));
+    else {
+      const hits = [];
+      for (const path of repo.files) {
+        // a match inside the file name beats one spread over the folders, and the repo's own code beats vendor/
+        const from = path.lastIndexOf('/') + 1;
+        const base = q.includes('/') ? null : fuzzy(q, path.slice(from));
+        const m = base || fuzzy(q, path);
+        if (m) hits.push({path, pos: base ? m.pos.map((p) => p + from) : m.pos, score: m.score + (base ? 10 : 0) - (isVendor(path) ? 8 : 0)});
+      }
+      found = hits.sort((a, b) => b.score - a.score || a.path.length - b.path.length).slice(0, FOUND_LIMIT);
+    }
+    list.innerHTML = found.map((f) => {
+      const hit = new Set(f.pos);
+      return '<div class="toc-item"><span class="t">' + Array.from({length: f.path.length}, (_, i) =>
+        (hit.has(i) ? '<b class="hit">' + esc(f.path[i]) + '</b>' : esc(f.path[i]))).join('') + '</span></div>';
+    }).join('') || '<div class="toc-empty">No matches</div>';
+    setPick(0);
+  };
+  const openFinder = () => { finder.hidden = false; query.value = ''; find(); query.focus(); };
+  const closeFinder = () => { finder.hidden = true; query.blur(); };
+  const takePick = () => { const f = found[pick]; closeFinder(); if (f) { setPane('main'); openFile(f.path); } };
+  query.addEventListener('input', find);
+  finder.addEventListener('click', (ev) => {
+    const item = ev.target.closest('.toc-item');
+    if (item) { setPick(Array.from(list.children).indexOf(item)); takePick(); }
+    else if (ev.target === finder) closeFinder();
+  });
+  const finderKeys = (ev) => {
+    const down = ev.key === 'ArrowDown' || (ev.ctrlKey && ev.key === 'n');
+    const up = ev.key === 'ArrowUp' || (ev.ctrlKey && ev.key === 'p');
+    if (down || up) { ev.preventDefault(); setPick(pick + (down ? 1 : -1)); }
+    if (ev.key === 'Enter') { ev.preventDefault(); takePick(); }
+    if (ev.key === 'Escape') { ev.preventDefault(); closeFinder(); }
+    if (ev.key === 'Tab') ev.preventDefault();
+  };
+
+  // the left arrow folds the folder, or goes to its parent; in the main pane it goes back to the sidebar
+  const left = () => {
+    if (pane === 'main') { setPane('side'); return; }
+    const r = rows[sel];
+    if (!r || tab !== 'files') return;
+    if (r.dir && r.open) { fold(r, false).catch(showError); return; }
+    const parent = dirOf(r.path).slice(0, -1);
+    if (parent) select(rows.findIndex((x) => x.dir && x.path === parent));
+  };
+  const right = () => {
+    if (pane === 'main') return;
+    const r = rows[sel];
+    if (r && r.dir && r.open) select(sel + 1); else openRow(r);
+  };
+  const move = (by) => {
+    if (pane === 'side') { select(sel + by); return; }
+    if (blocks.length) setCur(cur + by); else main.scrollBy(0, by * 40);
+  };
+  const ends = (last) => {
+    if (pane === 'side') { select(last ? rows.length - 1 : 0); return; }
+    setCur(last ? blocks.length - 1 : 0);
+    main.scrollTop = last ? main.scrollHeight : 0;
+  };
+  const pageBy = (dir) => {
+    if (pane === 'side') { select(sel + dir * Math.floor(side.clientHeight / 24)); return; }
+    const y = main.scrollTop;
+    main.scrollTop += dir * main.clientHeight * 0.9;
+    if (main.scrollTop === y) { ends(dir > 0); return; }
+    const edge = main.getBoundingClientRect().top;
+    setCur(blocks.findIndex((b) => b.getBoundingClientRect().top >= edge), '');
+  };
+  const toggleIgnored = async () => {
+    ignored = !ignored;
+    if (ignored) await listFolders();
+    drawSide();
+  };
+  const toggleSource = () => {
+    if (!view || view.group || !isMarkdown(view.path)) { showError('only a markdown file has a source view'); return; }
+    open({path: view.path, source: !view.source, line: blocks[cur] ? Number(blocks[cur].dataset.ls) : 0});
+  };
+  const KEYS = {
+    ArrowDown: () => move(1), ArrowUp: () => move(-1), ArrowLeft: left, ArrowRight: right, Enter: () => { if (pane === 'side') openRow(rows[sel]); },
+    Tab: () => setPane(pane === 'side' ? 'main' : 'side'), '/': openFinder, c: () => setTab(tab === 'files' ? 'changes' : 'files'),
+    d: nextDiff, s: toggleSource, i: () => toggleIgnored().catch(showError), w: () => document.body.classList.toggle('nowrap'),
+    r: refreshNow, q: close, g: () => ends(false), Home: () => ends(false), G: () => ends(true), End: () => ends(true),
+    PageDown: () => pageBy(1), PageUp: () => pageBy(-1),
+  };
+  document.addEventListener('keydown', (ev) => {
+    if (!finder.hidden) { finderKeys(ev); return; }
+    if (ev.metaKey || ev.ctrlKey || ev.altKey || !Object.hasOwn(KEYS, ev.key)) return;
+    ev.preventDefault();
+    showError('');
+    KEYS[ev.key]();
+  });
+
+  side.addEventListener('mousedown', () => setPane('side'));
+  main.addEventListener('mousedown', () => setPane('main'));
+  side.addEventListener('click', (ev) => {
+    const row = ev.target.closest('.row');
+    if (!row) return;
+    select(Number(row.dataset.i), false);
+    openRow(rows[sel]);
+  });
+  main.addEventListener('click', (ev) => {
+    const link = ev.target.closest('a[href]');
+    if (!link) {
+      const b = ev.target.closest('[data-ls]');
+      if (b && !String(window.getSelection())) setCur(blocks.indexOf(b), '');
+      return;
+    }
+    const href = link.getAttribute('href');
+    // agterm asks before it opens a web link; any other link is a file of this repo or a heading of this page
+    if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(href)) return;
+    ev.preventDefault();
+    if (href.startsWith('#')) {
+      const slug = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s/g, '-');
+      const at = blocks.findIndex((b) => /^H[1-6]$/.test(b.tagName) && slug(b.textContent) === decodeURIComponent(href.slice(1)));
+      if (at >= 0) setCur(at, 'start');
+      return;
+    }
+    openFile(decodeURIComponent(new URL(href, 'http://repo/' + dirOf(view.path).split('/').map(encodeURIComponent).join('/')).pathname.slice(1)));
+  });
+  $('files-tab').addEventListener('click', () => setTab('files'));
+  $('changes-tab').addEventListener('click', () => setTab('changes'));
+  $('close-btn').addEventListener('click', close);
+  window.addEventListener('focus', refreshNow);
+
+  // #file=<path>&line=<n> opens the page at that line
+  const start = new URLSearchParams(location.hash.slice(1));
+  setPane('side');
+  refreshNow().then(() => {
+    setTab('files');
+    if (start.get('file')) openFile(start.get('file'), Number(start.get('line')) || 0);
+    else doc.innerHTML = '<div class="msg">Pick a file on the left, or press / to find one.</div>';
+  });
+})();
+</script>
+</body>
+</html>

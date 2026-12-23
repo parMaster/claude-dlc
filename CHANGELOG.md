@@ -4,6 +4,15 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## agterm 2.8.0 - 2026-12-23
+
+- New code explorer: an agterm key opens the session's repo in an overlay, read only. It shows the file
+  tree, highlighted code, rendered markdown, and the staged and unstaged diffs. `explorer.py` serves the
+  page on 127.0.0.1 and stops once the overlay closes. The README has the `keymap.conf` line.
+- webrev's colors, highlighting and markdown rendering moved into `shared.css` and `shared.js`, which both
+  pages use. The review page looks the same.
+- `webrev.py` also loads on macOS's own `python3` (3.9).
+
 ## global-rules 2.8.0 - 2026-12-23
 
 Removes the `block-new-files` hook. It mostly denied files that had to be created. The placement rule and

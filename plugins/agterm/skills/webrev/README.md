@@ -5,7 +5,7 @@ Claude.
 
 ![webrev page with change marks, a note and question cards](webrev.png)
 
-Needs agterm 0.38.1+ and `python3` 3.10+. Adapted from agterm's
+Needs agterm 0.38.1+ and `python3` 3.9+. Adapted from agterm's
 [annotate-document](https://github.com/umputun/agterm/tree/master/cookbook/annotate-document) recipe (MIT,
 Umputun).
 

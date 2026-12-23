@@ -4,73 +4,7 @@
 <meta charset="utf-8">
 <title>__WEBREV_TITLE__</title>
 <style>
-:root {
-  color-scheme: light dark;
-  --bg: var(--agterm-background, Canvas);
-  --fg: var(--agterm-foreground, CanvasText);
-  /* document text only, a step softer than the theme; --muted, --faint and --rule still derive from --fg */
-  --text: color-mix(in srgb, var(--fg) 75%, var(--bg));
-  --accent: var(--agterm-color-4, #3d7fd9);
-  --warn: var(--agterm-color-3, #c99a1e);
-  --bad: var(--agterm-color-1, #c8463c);
-  --muted: color-mix(in srgb, var(--fg) 55%, transparent);
-  --faint: color-mix(in srgb, var(--fg) 32%, transparent);
-  --rule: color-mix(in srgb, var(--fg) 13%, transparent);
-  --page: var(--bg);
-  --hairline: var(--rule);
-  --bar: var(--surface);
-  --surface: color-mix(in srgb, var(--fg) 5%, var(--page));
-  --tint: color-mix(in srgb, var(--fg) 4%, transparent);
-  --hover: color-mix(in srgb, var(--fg) 4%, transparent);
-  --current: color-mix(in srgb, var(--accent) 10%, transparent);
-  --h1: var(--agterm-color-12, #6aa4f0);
-  --code: color-mix(in srgb, var(--agterm-color-9, #e07a6e) 75%, var(--fg));
-  --link: var(--agterm-color-6, #3fb5c0);
-  --done: var(--agterm-color-2, #5fb36a);
-  --chg: var(--agterm-color-2, #5fb36a);
-  --mono: "JetBrainsMono Nerd Font Mono", "JetBrains Mono", ui-monospace, Menlo, monospace;
-  --rail: 64px;
-}
-* { box-sizing: border-box; }
-html { scroll-padding-top: 44px; scroll-padding-bottom: 24px; }
-html, body { margin: 0; background: var(--page); color: var(--fg); }
-body, textarea { font: 15px/1.6 var(--mono); }
-button { font: 14px/1.6 var(--mono); }
-pre, code, kbd, samp { font-family: var(--mono); }
-
-header {
-  position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 8px;
-  height: 32px; padding: 0 8px 0 14px; font-size: 13px; background: var(--bar); border-bottom: 1px solid var(--hairline);
-}
-header .path { font: 12px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-header .path .dir { color: var(--muted); }
-header .spacer { flex: 1; }
-#error { color: var(--bad); }
-button {
-  height: 26px; padding: 0 10px; border-radius: 4px; cursor: pointer; white-space: nowrap;
-  color: var(--fg); background: transparent; border: 1px solid var(--rule); line-height: 24px;
-}
-header button {
-  height: 22px; padding: 0 9px; font-size: 12px; font-weight: 400; line-height: 22px; border: 0; border-radius: 5px;
-  background: color-mix(in srgb, var(--fg) 9%, var(--bar));
-}
-button:hover { background: var(--hover); }
-header button:hover { background: color-mix(in srgb, var(--fg) 15%, var(--bar)); }
-header button:disabled { color: var(--muted); cursor: default; background: color-mix(in srgb, var(--fg) 5%, var(--bar)); }
-header button:disabled .key { visibility: hidden; }
-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-button .key { color: var(--muted); margin-left: 6px; font-family: var(--mono); }
-button.primary { background: var(--accent); border-color: var(--accent); color: contrast-color(var(--accent)); }
-button.primary .key { color: color-mix(in srgb, contrast-color(var(--accent)) 70%, transparent); }
-button.primary:hover, header button.primary:hover { background: color-mix(in srgb, var(--accent) 88%, var(--fg)); }
-header button.primary { background: var(--accent); }
-button.danger { color: var(--bad); }
-
-#sheet { position: relative; }
-#sheet::before {
-  content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: var(--rail);
-  border-right: 1px solid var(--hairline);
-}
+/*__WEBREV_SHARED_CSS__*/
 #bands, #gutter { position: absolute; inset: 0; pointer-events: none; }
 #bands { z-index: 0; }
 #gutter { z-index: 2; right: auto; width: var(--rail); }
@@ -100,56 +34,12 @@ button.danger { color: var(--bad); }
 .g.del-end::before { bottom: -5px; }
 #changes-btn .n { color: var(--chg); font-weight: 700; }
 
-#doc { position: relative; z-index: 1; padding: 16px 32px 24px calc(var(--rail) + 16px); line-height: 1.3; color: var(--text); }
-html:not([data-style="terminal"]) #doc { font-size: 16px; font-weight: 500; line-height: 1.4; }
 #doc [data-ls] { cursor: text; }
 #file-slot:empty { display: none; }
 #file-slot { margin-bottom: 12px; }
 
-#doc h1, #doc h2, #doc h3, #doc h4, #doc h5, #doc h6 { line-height: 1.35; margin: 1.6em 0 0.6em; font-weight: 700; }
-#doc h1 { font-size: 1.4em; margin-top: 0.3em; color: var(--h1); }
-#doc h2 { font-size: 1.2em; color: var(--h1); }
-#doc h3 { font-size: 1.08em; color: var(--h1); }
-#doc h4, #doc h5, #doc h6 { font-size: 1em; color: var(--h1); }
-#doc p, #doc ul, #doc ol, #doc blockquote, #doc table, #doc pre { margin: 1em 0; }
-#doc ul, #doc ol { padding-left: 2.2em; }
-#doc p:has(+ ul, + ol) { margin-bottom: 0.3em; }
-#doc p + ul, #doc p + ol { margin-top: 0.3em; }
-#doc li::marker { color: var(--muted); }
-#doc li + li { margin-top: 0.5em; }
-#doc li > ul, #doc li > ol { margin: 0; }
-#doc li:has(> .tp > .task:first-child), #doc li:has(> p > .task:first-child) { list-style: none; }
-#doc a { color: var(--link); text-decoration: none; }
-#doc a:hover { text-decoration: underline; }
-#doc code { font-size: 0.87em; color: var(--code); background: var(--tint); padding: 0.1em 0.3em; border-radius: 3px; }
-#doc pre code, #doc pre { color: var(--text); }
-#doc strong { font-weight: 700; }
-#doc blockquote { margin-left: 0; padding-left: 1em; border-left: 3px solid var(--accent); color: var(--muted); }
-#doc table { border-collapse: collapse; }
-#doc th, #doc td { border: 1px solid var(--rule); padding: 4px 2ch; }
-#doc th { font-weight: 600; text-align: left; background: var(--tint); }
-#doc hr { border: 0; border-top: 1px solid var(--rule); margin: 1.2em 0; height: 0; }
-#doc img { max-width: 100%; }
-#doc .task { display: inline-block; width: 0.9em; height: 0.9em; margin-right: 0.5em; vertical-align: -0.1em;
-  border: 1px solid var(--muted); border-radius: 2px; }
-#doc .task.done { background: var(--done); border-color: var(--done); position: relative; }
-#doc .task.done::after { content: ""; position: absolute; left: 0.27em; top: 0.08em; width: 0.22em; height: 0.45em;
-  border: solid var(--bg); border-width: 0 2px 2px 0; transform: rotate(45deg); }
-span.tp { display: block; }
-
-#doc pre.code { font-size: 14px; line-height: 1.35; background: var(--tint); border-radius: 4px; padding: 6px 0; overflow-x: auto; }
-pre.code .cl { padding: 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.35em; }
 pre.code .note, pre.code .editor { margin: 4px 12px; white-space: normal; }
 pre.code .note .text { white-space: pre-wrap; }
-pre.code .hljs-keyword, pre.code .hljs-selector-tag, pre.code .hljs-doctag { color: var(--agterm-color-5, #b67ad8); }
-pre.code .hljs-string, pre.code .hljs-regexp, pre.code .hljs-addition, pre.code .hljs-symbol { color: var(--agterm-color-2, #5fb36a); }
-pre.code .hljs-number, pre.code .hljs-literal, pre.code .hljs-attr, pre.code .hljs-attribute, pre.code .hljs-property, pre.code .hljs-variable, pre.code .hljs-template-variable { color: var(--agterm-color-6, #3fb5c0); }
-pre.code .hljs-title, pre.code .hljs-section, pre.code .hljs-built_in { color: var(--agterm-color-4, #3d7fd9); }
-pre.code .hljs-type, pre.code .hljs-title.class_ { color: var(--agterm-color-11, #d9b45a); }
-pre.code .hljs-comment, pre.code .hljs-quote, pre.code .hljs-meta { color: var(--muted); font-style: italic; }
-pre.code .hljs-deletion { color: var(--bad); }
-pre.code .hljs-emphasis { font-style: italic; }
-pre.code .hljs-strong { font-weight: 700; }
 
 .note { margin: 4px 0 12px; padding: 6px 12px 8px; border-radius: 4px; background: color-mix(in srgb, var(--warn) 11%, var(--page)); cursor: pointer; }
 .note:hover { background: color-mix(in srgb, var(--warn) 16%, var(--page)); }
@@ -197,27 +87,6 @@ header button.primary.held { background: color-mix(in srgb, var(--accent) 25%, v
 header button.primary .open { display: inline-block; min-width: 1.5em; margin-left: 6px; padding: 0 4px; border-radius: 8px;
   line-height: 16px; font-weight: 700; text-align: center; color: contrast-color(var(--bad)); background: var(--bad); }
 header button.primary.held .key { display: none; }
-#toc { position: fixed; inset: 0; z-index: 20; }
-#toc[hidden] { display: none; }
-.toc-panel {
-  position: absolute; top: 44px; left: 50%; transform: translateX(-50%); width: min(520px, 90vw); max-height: 70vh;
-  display: flex; flex-direction: column; overflow: hidden; border-radius: 6px; background: var(--surface);
-  border: 1px solid var(--accent);
-}
-.toc-q {
-  margin: 8px; padding: 5px 8px; font: 13px var(--mono); color: var(--fg); background: var(--page);
-  border: 1px solid var(--rule); border-radius: 4px; outline: none;
-}
-.toc-q:focus { border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
-.toc-list { overflow-y: auto; padding: 0 0 6px; }
-.toc-item .hit { color: var(--accent); font-weight: 700; }
-.toc-empty { padding: 6px 14px; color: var(--muted); }
-.toc-item { display: flex; align-items: baseline; gap: 10px; padding: 3px 14px; cursor: pointer; white-space: nowrap; }
-.toc-item:hover { background: var(--hover); }
-.toc-item.sel { background: var(--current); }
-.toc-item .ln { flex: none; width: 3em; text-align: right; font: 12px var(--mono); color: var(--faint); }
-.toc-item .t { overflow: hidden; text-overflow: ellipsis; }
-.toc-item.l1 .t, .toc-item.l2 .t { font-weight: 600; }
 
 /* WEBREV_STYLE=terminal: one cell size and flat chrome, laid out after revdiff */
 [data-style="terminal"] { scroll-padding: 8px 0 30px; --bar-fg: color-mix(in srgb, var(--fg) 75%, var(--accent)); }
@@ -316,34 +185,12 @@ header button.primary.held .key { display: none; }
 <script type="application/json" id="doc-data">__WEBREV_DATA__</script>
 <script>/*__WEBREV_MARKDOWN_IT__*/</script>
 <script>/*__WEBREV_HIGHLIGHT__*/</script>
+<script>/*__WEBREV_SHARED_JS__*/</script>
 <script>
 (() => {
   const data = JSON.parse(document.getElementById('doc-data').textContent);
-  // WEBREV_BACKGROUND / WEBREV_FOREGROUND replace the theme colors; a chosen foreground is used as is, not softened
-  if (data.background) document.documentElement.style.setProperty('--bg', data.background);
-  if (data.foreground) {
-    document.documentElement.style.setProperty('--fg', data.foreground);
-    document.documentElement.style.setProperty('--text', data.foreground);
-  }
-  // an opaque page surface in the terminal's own background: matching a darkened sidebar tint made the text too
-  // contrasty to read for long, so the sidebar shift is ignored
-  (() => {
-    if (data.style === 'terminal') return;
-    const cs = getComputedStyle(document.documentElement);
-    const rgb = (name) => {
-      const m = /^#([0-9a-f]{6})$/i.exec(cs.getPropertyValue(name).trim());
-      return m ? [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) : null;
-    };
-    const mix = (a, b, t) => a.map((c, i) => Math.round(c * (1 - t) + b[i] * t));
-    const hex = (c) => '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
-    const page = rgb('--bg');
-    const fg = rgb('--fg');
-    if (!page) return;
-    document.documentElement.style.setProperty('--page', hex(page));
-    if (!fg) return;
-    document.documentElement.style.setProperty('--hairline', hex(mix(page, fg, 0.1)));
-    document.documentElement.style.setProperty('--bar', hex(mix(page, fg, 0.06)));
-  })();
+  const {applyTheme, codeHTML, renderMarkdown, fuzzy} = webrevShared;
+  applyTheme(data);
   const srcLines = data.source.split('\n');
   document.documentElement.style.setProperty('--digits', String(srcLines.length).length);
   const sheet = document.getElementById('sheet');
@@ -356,79 +203,9 @@ header button.primary.held .key { display: none; }
   let editing = null;
   let cur = null;
 
-  const esc = (s) => s.replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
   const label = (ls, le) => (ls === le ? String(ls) : ls + '-' + le);
 
-  // highlight spans can cross source lines; annotation rows must remain independently valid html
-  const highlightLines = (content, lang) => {
-    if (!lang || !window.hljs || !hljs.getLanguage(lang)) return content.split('\n').map(esc);
-    const html = hljs.highlight(content, {language: lang, ignoreIllegals: true}).value;
-    const lines = [];
-    const open = [];
-    let line = '';
-    const re = /<span class="([^"]*)">|<\/span>|\n|[^<\n]+/g;
-    for (const m of html.matchAll(re)) {
-      if (m[0] === '\n') {
-        lines.push(line + '</span>'.repeat(open.length));
-        line = open.map((c) => '<span class="' + c + '">').join('');
-        continue;
-      }
-      if (m[0] === '</span>') open.pop();
-      if (m[1] !== undefined) open.push(m[1]);
-      line += m[0];
-    }
-    lines.push(line + '</span>'.repeat(open.length));
-    return lines;
-  };
-
-  const codeHTML = (content, firstLine, lang) => {
-    const lines = highlightLines(content.replace(/\n$/, ''), lang);
-    const rows = lines.map((l, i) => {
-      const n = firstLine + i;
-      return '<div class="cl" data-ls="' + n + '" data-le="' + n + '">' + (l || ' ') + '</div>';
-    });
-    return '<pre class="code"' + (lang ? ' data-lang="' + esc(lang) + '"' : '') + '>' + rows.join('') + '</pre>';
-  };
-
-  const renderMarkdown = () => {
-    // raw html is off: the page can run agterm commands, so document markup must never become live
-    const md = window.markdownit({html: false, linkify: true});
-    // yaml front matter is shown as code; blanking it keeps markdown-it's line map aligned with the file
-    let front = '';
-    let body = data.source;
-    const fm = /^---\n[\s\S]*?\n---(\n|$)/.exec(data.source);
-    if (fm) {
-      front = codeHTML(fm[0], 1, 'yaml');
-      body = '\n'.repeat(fm[0].split('\n').length - 1) + data.source.slice(fm[0].length);
-    }
-    const tokens = md.parse(body, {});
-    for (const t of tokens) {
-      if (!t.map || !['paragraph_open', 'heading_open', 'tr_open', 'hr'].includes(t.type)) continue;
-      let le = t.map[1];
-      while (le > t.map[0] + 1 && srcLines[le - 1].trim() === '') le--;
-      t.attrSet('data-ls', String(t.map[0] + 1));
-      t.attrSet('data-le', String(le));
-    }
-    // markdown-it core has no task lists; the checkbox token is built here, never taken from the document
-    for (const t of tokens) {
-      const first = t.type === 'inline' && t.children && t.children[0];
-      const m = first && first.type === 'text' && /^\[([ xX])\] /.exec(first.content);
-      if (!m) continue;
-      first.content = first.content.slice(4);
-      const box = new md.core.State.prototype.Token('html_inline', '', 0);
-      box.content = '<span class="task' + (m[1] === ' ' ? '' : ' done') + '"></span>';
-      t.children.unshift(box);
-    }
-    const r = md.renderer.rules;
-    r.paragraph_open = (tk, i, opts, env, self) =>
-      tk[i].hidden ? '<span class="tp"' + self.renderAttrs(tk[i]) + '>' : self.renderToken(tk, i, opts);
-    r.paragraph_close = (tk, i, opts, env, self) => (tk[i].hidden ? '</span>' : self.renderToken(tk, i, opts));
-    r.fence = (tk, i) => codeHTML(tk[i].content, tk[i].map[0] + 2, tk[i].info.trim().split(/\s+/)[0]);
-    r.code_block = (tk, i) => codeHTML(tk[i].content, tk[i].map[0] + 1, '');
-    return front + md.renderer.render(tokens, md.options, {});
-  };
-
-  contentEl.innerHTML = data.kind === 'markdown' ? renderMarkdown() : codeHTML(data.source, 1, '');
+  contentEl.innerHTML = data.kind === 'markdown' ? renderMarkdown(data.source) : codeHTML(data.source, 1, '');
   const shownName = data.title || data.path;
   const slash = data.title ? -1 : data.path.lastIndexOf('/');
   document.getElementById('path').innerHTML = '<span class="dir"></span><span class="base"></span>';
@@ -1064,23 +841,6 @@ header button.primary.held .key { display: none; }
     searchBtn.firstChild.textContent = 'Search';
   };
 
-  // subsequence match, leftmost per letter; runs and word starts score higher, an earlier first hit breaks ties
-  const fuzzy = (query, text) => {
-    const t = text.toLowerCase();
-    const pos = [];
-    let score = 0;
-    let from = 0;
-    for (const ch of query.toLowerCase().replace(/\s+/g, '')) {
-      const at = t.indexOf(ch, from);
-      if (at < 0) return null;
-      score += 1;
-      if (pos.length && at === pos[pos.length - 1] + 1) score += 3;
-      if (at === 0 || /[\s\-_/.(]/.test(t[at - 1])) score += 2;
-      pos.push(at);
-      from = at + 1;
-    }
-    return {score: score - pos[0] * 0.01, pos};
-  };
   const buildItem = (it) => {
     const el = document.createElement('div');
     el.className = 'toc-item l' + it.level;

@@ -1149,6 +1149,19 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# agterm/explorer.py
+# ---------------------------------------------------------------------------
+
+echo "agterm/explorer.py"
+
+if result=$(python3 "$REPO_ROOT/tests/test_explorer.py" 2>&1); then
+  pass "explorer.py unit tests"
+else
+  fail "explorer.py unit tests"
+  echo "$result"
+fi
+
+# ---------------------------------------------------------------------------
 # agterm/mailbox-chat.py
 # ---------------------------------------------------------------------------
 

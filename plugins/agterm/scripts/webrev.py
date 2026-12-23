@@ -16,6 +16,9 @@ A review marks what changed since the last review of the same file. Exit codes: 
 annotations, empty when none, or a JSON object with --notes), 2 dismissed, 1 error or pending.
 """
 
+# lets macOS's own python3 (3.9) import this file: it cannot evaluate "str | None"
+from __future__ import annotations
+
 import argparse
 import difflib
 import hashlib
@@ -38,6 +41,8 @@ from typing import NoReturn
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 MARKDOWN_IT = ASSETS / "markdown-it-14.1.0.min.js"
 HIGHLIGHT = ASSETS / "highlight-11.11.1.min.js"
+SHARED_CSS = ASSETS / "shared.css"
+SHARED_JS = ASSETS / "shared.js"
 TEMPLATE = ASSETS / "page.html"
 MARKDOWN_EXT = {".md", ".markdown", ".mdx"}
 STYLES = ("", "terminal")
@@ -122,17 +127,23 @@ def page_color(name: str) -> str:
 
 def build_page(data: PageData) -> str:
     """Return the self-contained review page for one document."""
+    return fill_template(TEMPLATE, data.title or Path(data.path).name, data.style, asdict(data))
+
+
+def fill_template(template: Path, title: str, style: str, data: dict) -> str:
+    """Return template with the libraries, the shared assets and data inlined."""
     libs = {}
-    for name, path in (("MARKDOWN_IT", MARKDOWN_IT), ("HIGHLIGHT", HIGHLIGHT)):
+    for name, path in (("MARKDOWN_IT", MARKDOWN_IT), ("HIGHLIGHT", HIGHLIGHT), ("SHARED_CSS", SHARED_CSS), ("SHARED_JS", SHARED_JS)):
         libs[name] = path.read_text(encoding="utf-8")
-        if "</script" in libs[name].lower():
-            raise ValueError(f"{path} contains </script and cannot be inlined")
-    payload = json.dumps(asdict(data))
+        for closing in ("</script", "</style"):
+            if closing in libs[name].lower():
+                raise ValueError(f"{path} contains {closing} and cannot be inlined")
+    payload = json.dumps(data)
     # json escapes nothing that ends a script element, so "<" is encoded to keep "</script>" in a document inert
     payload = payload.replace("<", "\\u003c")
-    page = TEMPLATE.read_text(encoding="utf-8")
-    page = page.replace("__WEBREV_TITLE__", html.escape(data.title or Path(data.path).name))
-    page = page.replace("__WEBREV_STYLE__", html.escape(data.style))
+    page = template.read_text(encoding="utf-8")
+    page = page.replace("__WEBREV_TITLE__", html.escape(title))
+    page = page.replace("__WEBREV_STYLE__", html.escape(style))
     for name, lib in libs.items():
         page = page.replace(f"/*__WEBREV_{name}__*/", lib)
     # the document goes in last, so placeholder text inside it is never substituted

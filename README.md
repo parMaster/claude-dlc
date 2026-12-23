@@ -145,7 +145,7 @@ Writing style for technical communication.
 
 ### [agterm](plugins/agterm)
 
-Helpers for [agterm](https://github.com/umputun/agterm): review a plan, a document or Claude's last reply on a page you can annotate, open HTML files and URLs in an overlay (a panel floating over the current session that closes on Cmd-W or its close button), hand a plan or a task off to a fresh session, and chat with Codex in the other pane.
+Helpers for [agterm](https://github.com/umputun/agterm): review a plan, a document or Claude's last reply on a page you can annotate, open HTML files and URLs in an overlay (a panel floating over the current session that closes on Cmd-W or its close button), browse the repo's files and diffs from a key ([code explorer](#code-explorer)), hand a plan or a task off to a fresh session, and chat with Codex in the other pane.
 
 ```
 /plugin install agterm@parmaster-claude-dlc
@@ -221,9 +221,44 @@ The PreToolUse hook also approves Claude's `mailbox-chat.py status` and `status 
 
 Limits: unread mail is lost when agterm quits or the pane closes. After `/clear` in Codex, give it a prompt before the chat goes on. Needs agterm 0.40.0+, Codex with `codex queue`, and `python3` 3.9+. Adapted from agterm's [two-agent-mailbox-chat](https://github.com/umputun/agterm/tree/master/cookbook/two-agent-mailbox-chat) recipe (MIT, Umputun).
 
+#### Code explorer
+
+One key opens the session's Git repo in an overlay, read only. There is no skill for it, so it costs no context. Add this line to `~/.config/agterm/keymap.conf`, change the chord to taste, then run `agtermctl keymap reload`:
+
+```
+command "Code Explorer" cmd+shift+e /bin/zsh -c 'exec python3 "$0"' ~/.claude/plugins/marketplaces/parmaster-claude-dlc/plugins/agterm/scripts/explorer.py
+```
+
+- **Files** is the tree of tracked and untracked files, with change marks. `vendor/` starts folded. In a repo with over 1000 files of its own, every folder does.
+- **Changes** lists the staged, unstaged and untracked files. A partly staged file is in two groups, and each entry opens its own diff.
+- Code is highlighted, and markdown opens rendered. A file or diff over 1 MB, or a binary file, shows a short message instead.
+- The page reads the repo again when it gets focus. The open file, the scroll position and the unfolded folders stay.
+
+| Key | Action |
+|-----|--------|
+| `↑` / `↓` | move in the sidebar or the file |
+| `←` / `→` | fold / unfold a folder or open a file; `Enter` opens too |
+| `tab` | switch between the sidebar and the file |
+| `/` | find a file by name |
+| `c` | switch between Files and Changes |
+| `d` | step through the file, its unstaged diff and its staged diff |
+| `s` | markdown: rendered or source |
+| `i` | show or hide ignored files |
+| `w` | wrap long lines or not |
+| `g` / `G`, `PgUp` / `PgDn` | top / bottom, page up / down |
+| `r` | refresh |
+| `q` | close |
+
+```
+key ─▶ explorer.py ─▶ server on 127.0.0.1 ─▶ overlay with the page
+              └─ stops a few seconds after the overlay closes
+```
+
+The server answers only its own page: the address holds a random token. It refuses any path that leads outside the repo, and it never changes the repo or the index. The page uses the terminal theme, or webrev's `WEBREV_BACKGROUND` and `WEBREV_FOREGROUND` from `~/.zshenv`. Needs agterm 0.48+, `git` and `python3` 3.9+; macOS's own `python3` is enough.
+
 #### Optional agterm key commands
 
-Four custom commands for agterm's `~/.config/agterm/keymap.conf`. Three open an overlay straight from a key, without going through Claude; one starts `annotate` from the palette. Paste the ones you want, change the chords to taste, then run `agtermctl keymap reload`. Each is a single line.
+Four more custom commands for agterm's `~/.config/agterm/keymap.conf`. Three open an overlay straight from a key, without going through Claude; one starts `annotate` from the palette. Paste the ones you want, change the chords to taste, then run `agtermctl keymap reload`. Each is a single line.
 
 **Backlog Dashboard** builds the `planning` plugin's backlog dashboard for the session's repo and opens it. It needs the `planning` plugin from this marketplace, `git` and `jq`. In a folder with no backlog it shows the reason as a short message.
 
@@ -237,7 +272,7 @@ command "Backlog Dashboard" cmd+shift+b cd "$AGT_SESSION_PWD" && f=$(bash ~/.cla
 command "Glow Selection" cmd+shift+g f=$AGT_SELECTION; [ -n "$f" ] || f=$(pbpaste); f=$(printf %s "$f" | head -1 | sed 's/^[[:space:]`]*//; s/[[:space:]`]*$//' | cut -c1-200); cd "$AGT_SESSION_PWD" && [ -f "$f" ] && { agtermctl session overlay open "zsh -lc 'glow -p \"\$1\"' glow $(printf %q "$f")" --cwd "$AGT_SESSION_PWD" --size-percent 90 --target "$AGT_SESSION_ID" --socket "$AGT_SOCKET"; exit; }; agtermctl session hud "Glow Selection: no such file: $f" --hide-after 4 --target "$AGT_SESSION_ID" --socket "$AGT_SOCKET"
 ```
 
-**Webrev Selection** opens the selected file path in the `webrev` page, without Claude. With nothing selected it uses the clipboard. No agent reads the notes, so when you submit any, they go to the clipboard to paste into a session. It needs the `agterm` plugin from this marketplace. The `PATH` puts Homebrew first because agterm's GUI `PATH` finds macOS's `/usr/bin/python3` (3.9) first, and webrev needs 3.10+. Claude Code's `env` doesn't reach key commands, and neither does `~/.zshrc`. The command runs webrev through `zsh -c`, which reads `~/.zshenv`, so to use your own page colors there, export `WEBREV_BACKGROUND` and `WEBREV_FOREGROUND` (`#rrggbb`) in `~/.zshenv`.
+**Webrev Selection** opens the selected file path in the `webrev` page, without Claude. With nothing selected it uses the clipboard. No agent reads the notes, so when you submit any, they go to the clipboard to paste into a session. It needs the `agterm` plugin from this marketplace. The `PATH` puts Homebrew first because agterm's GUI `PATH` finds macOS's older `/usr/bin/python3` (3.9) first. Claude Code's `env` doesn't reach key commands, and neither does `~/.zshrc`. The command runs webrev through `zsh -c`, which reads `~/.zshenv`, so to use your own page colors there, export `WEBREV_BACKGROUND` and `WEBREV_FOREGROUND` (`#rrggbb`) in `~/.zshenv`.
 
 ```
 command "Webrev Selection" cmd+shift+w f=$AGT_SELECTION; [ -n "$f" ] || f=$(pbpaste); f=$(printf %s "$f" | head -1 | sed 's/^[[:space:]`(]*//; s/[[:space:]`.,;:!?)]*$//' | cut -c1-200); case $f in "~/"*) f=$HOME/${f#"~/"};; esac; cd "$AGT_SESSION_PWD" && [ -f "$f" ] && { n=$(AGTERM_SESSION_ID="$AGT_SESSION_ID" AGTERM_SOCKET="$AGT_SOCKET" /bin/zsh -c 'PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" exec python3 "$0" review "$1"' ~/.claude/plugins/marketplaces/parmaster-claude-dlc/plugins/agterm/scripts/webrev.py "$f" 2>/dev/null); rc=$?; [ $rc = 1 ] && agtermctl session hud "Webrev failed; run webrev.py review in a shell to see why" --hide-after 6 --target "$AGT_SESSION_ID" --socket "$AGT_SOCKET"; [ $rc = 0 ] && [ -n "$n" ] && printf %s "$n" | pbcopy && agtermctl session hud "Webrev: notes copied to the clipboard" --hide-after 4 --target "$AGT_SESSION_ID" --socket "$AGT_SOCKET"; exit; }; agtermctl session hud "Webrev Selection: no such file: $f" --hide-after 4 --target "$AGT_SESSION_ID" --socket "$AGT_SOCKET"
