@@ -4,6 +4,15 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## global-rules 2.8.0 - 2026-12-23
+
+Removes the `block-new-files` hook. It mostly denied files that had to be created. The placement rule and
+the Wrap-up check in `/planning:plan` cover the rest.
+
+## planning 3.11.1 - 2026-12-23
+
+The Wrap-up check for unnecessary new files is shorter and clearer.
+
 ## planning 3.11.0 - 2026-12-22
 
 `plan` recommends who implements the plan: this session, a fresh one, parallel sessions, or a fresh one

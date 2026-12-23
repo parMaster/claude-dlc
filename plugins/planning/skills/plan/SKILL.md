@@ -127,7 +127,7 @@ Driven costs the most, because two sessions spend tokens; pick it only when a wr
 
 - [ ] full test suite passes: `<command from Step 0>`
 - [ ] linter passes: `<project linter>`
-- [ ] each added file (`git status --porcelain`, `??` and `A`) is a new unit; move one more function or test that fits an existing file into that file
+- [ ] no unnecessary new files: if a new file's code or tests fit an existing file, move them there
 - [ ] README.md / CLAUDE.md updated if behavior or patterns changed
 - [ ] move this plan to `docs/plans/completed/` (`mkdir -p docs/plans/completed && mv <plan> docs/plans/completed/`)
 - [ ] single commit: all changes + plan move
