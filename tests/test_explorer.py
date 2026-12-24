@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.request
 from pathlib import Path
 from unittest import mock
 from urllib.parse import urlencode
@@ -36,6 +37,29 @@ case "$*" in
   *"--window W2"*) cat "$D/page";;
   "tree"*) if [ -e "$D/other-window" ]; then echo '{}'; else cat "$D/page"; fi;;
 esac
+"""
+
+
+# "window" exists while the window is open, "closed" makes Ghostty lose the terminal, "denied" is macOS refusing, "broken" is a window that fails
+FAKE_OSASCRIPT = """#!/bin/bash
+D="$(dirname "$0")"
+echo "$*" >> "$D/log"
+[ -e "$D/denied" ] && { echo 'execution error: Not authorized to send Apple events to Ghostty. (-1743)' >&2; exit 1; }
+case "$*" in
+  *"-l JavaScript"*)
+    [ -e "$D/broken" ] && { echo 'no window server' >&2; exit 1; }
+    echo "$4" > "$D/window"; echo 'some noise'; echo ready
+    while [ -e "$D/window" ]; do sleep 0.05; done;;
+  *"get id of focused"*) echo "T-1";;
+  *"input text"*) [ -e "$D/closed" ] && { echo "Can't get terminal id. (-1728)" >&2; exit 1; }; exit 0;;
+esac
+"""
+FAKE_GHOSTTY = """#!/bin/bash
+if [ "$2" = --default ]; then
+  printf '%s\\n' 'background = #000000' 'foreground = #ffffff' 'palette = 0=#1d1f21' 'palette = 4=#81a2be' 'palette = 16=#000000' 'cursor-color = #123456'
+else
+  printf '%s\\n' 'background = #15191E' 'palette = 4=#aabbcc' 'foreground = cell-foreground'
+fi
 """
 
 
@@ -93,6 +117,14 @@ class TestGit(RepoCase):
         self.assertIn({"name": "build", "dir": True}, listed)
         self.assertNotIn(".git", [e["name"] for e in listed])
         self.assertEqual(explorer.folder(self.root, "build")["entries"], [{"name": "out.bin", "dir": False}])
+
+    def test_ignored_files_are_listed_on_demand(self) -> None:
+        self.commit(**{".gitignore": "tmp/\n*.log\n", "a.txt": "one\n"})
+        for name in ("tmp/x/é y.md", "b.log", "new.txt"):
+            self.write(name, "x")
+        self.assertEqual(explorer.ignored_files(self.root), {"files": ["b.log", "tmp/x/é y.md"], "more": False})
+        with mock.patch.object(explorer, "IGNORED_BYTES", 10):
+            self.assertEqual(explorer.ignored_files(self.root), {"files": ["b.log"], "more": True})
 
     def test_partly_staged_file_has_two_diffs(self) -> None:
         self.commit(**{"a.txt": "one\n"})
@@ -486,6 +518,88 @@ class TestLifecycle(RepoCase):
         self.assertEqual(self.start(self.repo).wait(10), 1)
         # the HUD is refused while an overlay holds its slot, so the message falls back to a dialog
         self.assertRegex(self.log(), r"ask Code explorer: close the open overlay first .* --button ok=OK --no-block --target S")
+
+
+class TestGhostty(RepoCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        for name, body in (("osascript", FAKE_OSASCRIPT), ("ghostty", FAKE_GHOSTTY)):
+            (self.bin / name).write_text(body)
+            (self.bin / name).chmod(0o755)
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("AGTERM", "AGT_", "WEBREV_"))}
+        self.env.update(PATH=f"{self.bin}:{os.environ['PATH']}", GHOSTTY_BIN_DIR=str(self.bin), TERM_PROGRAM="ghostty", TMPDIR=str(self.tmp))
+        self.addCleanup(self.close_window)
+
+    def close_window(self) -> None:
+        (self.bin / "window").unlink(missing_ok=True)
+        deadline = time.time() + 10
+        while self.pages():
+            self.assertLess(time.time(), deadline, "the page file is still there")
+            time.sleep(0.02)
+
+    def pages(self) -> list:
+        return list((self.tmp / "webrev").glob("explorer-*.html"))
+
+    def start(self, folder: object = None, **env: str) -> tuple:
+        # captured output is a pipe, so this also hangs if the window's process keeps the terminal
+        res = subprocess.run([sys.executable, str(SCRIPTS / "explorer.py")], cwd=folder or self.repo, env={**self.env, **env},
+                             capture_output=True, text=True, timeout=10, check=False)
+        return res.returncode, res.stdout + res.stderr
+
+    @unittest.skipUnless(sys.platform == "darwin", "the window is for macOS")
+    def test_window_leaves_the_terminal_free(self) -> None:
+        self.assertEqual(self.start(), (0, ""))
+        page, = self.pages()
+        self.assertEqual((self.bin / "window").read_text().strip(), str(page))
+        # the server is up for as long as the window is
+        url = json.loads(page.read_text().split('"server": ')[1].split(",")[0].split("}")[0])
+        with urllib.request.urlopen(url + "tree", timeout=5) as res:
+            self.assertEqual(res.status, 200)
+        self.assertEqual(self.start(), (1, "explorer: Code explorer: already open for this terminal and repo\n"))
+        self.assertEqual(self.pages(), [page])
+        self.close_window()
+        # the lock goes with the process, a moment after the page file
+        deadline = time.time() + 5
+        while (again := self.start())[0] and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(again, (0, ""))
+
+    @unittest.skipUnless(sys.platform == "darwin", "the window is for macOS")
+    def test_errors_reach_the_terminal(self) -> None:
+        self.assertEqual(self.start(self.tmp), (1, "explorer: Code explorer: not a Git repo\n"))
+        self.assertEqual(self.start(WEBREV_BACKGROUND="red")[0], 1)
+        (self.bin / "broken").touch()
+        self.assertEqual(self.start(), (1, "explorer: Code explorer: no window server\n"))
+        (self.bin / "denied").touch()
+        code, out = self.start()
+        self.assertEqual(code, 1)
+        self.assertIn("Automation", out)
+
+    def test_other_terminals_get_an_error(self) -> None:
+        code, out = self.start(TERM_PROGRAM="Apple_Terminal")
+        self.assertEqual(code, 1)
+        self.assertIn("agterm", out)
+        self.assertIn("Ghostty", out)
+        self.assertFalse((self.bin / "log").exists())
+
+    def test_types_into_the_terminal_it_came_from(self) -> None:
+        window = explorer.Window("T-1")
+        with mock.patch.dict(os.environ, self.env):
+            window.type_line('a "quoted" line')
+            log = (self.bin / "log").read_text()
+            self.assertIn('to input text (item 1 of argv) to terminal id (item 2 of argv) -e end run a "quoted" line T-1\n', log)
+            self.assertNotIn("focused", log)
+            (self.bin / "closed").touch()
+            with self.assertRaisesRegex(OSError, "is closed.*: the line$"):
+                window.type_line("the line")
+
+    def test_colors_are_the_defaults_with_the_changes_on_top(self) -> None:
+        with mock.patch.dict(os.environ, self.env):
+            self.assertEqual(explorer.ghostty_colors(), {"background": "#15191E", "foreground": "#ffffff", "color-0": "#1d1f21", "color-4": "#aabbcc"})
+        with mock.patch.dict(os.environ, {"GHOSTTY_BIN_DIR": "/nowhere"}):
+            self.assertEqual(explorer.ghostty_colors(), {})
 
 
 if __name__ == "__main__":

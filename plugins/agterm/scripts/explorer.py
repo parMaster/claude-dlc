@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Browse the Git repo of an agterm session in an overlay, and leave review notes on its files and diffs.
+"""Browse a Git repo beside the terminal, and leave review notes on its files and diffs.
 
-Usage: explorer.py      started from an agterm key, it opens over the session the key was pressed in
+Usage: explorer.py      in agterm it opens over the session, from a key or a shell; in Ghostty on macOS it opens a window of its own
 
-The page is a local file that asks a server on 127.0.0.1 for the repo; the server stops once the overlay is closed.
+The page is a local file that asks a server on 127.0.0.1 for the repo; the server stops once the page is closed.
 The repo is never changed: notes are kept in webrev's temp folder, and a submit types their path into the pane. Runs on macOS's own python3 (3.9).
 """
 
 from __future__ import annotations
 
 import base64
+import fcntl
 import hashlib
 import json
 import os
@@ -24,6 +25,7 @@ from dataclasses import asdict, dataclass, field, fields
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socketserver import TCPServer
+from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
 import webrev
@@ -31,8 +33,11 @@ import webrev
 TEMPLATE = webrev.ASSETS / "explorer.html"
 ICONS = webrev.ASSETS / "seti-icons-vscode-1.151.1.json"
 ICON_FONT = webrev.ASSETS / "seti-icons-vscode-1.151.1.woff"
+WINDOW = Path(__file__).resolve().parent / "explorer-window.js"
 MAX_BYTES = 1024 * 1024
 SNIFF_BYTES = 8000
+# a folder like node_modules can hold any number of files, and the page searches the whole list on every key
+IGNORED_BYTES = 4 * 1024 * 1024
 POLL_SECONDS = 1.5
 # agterm not answering is not proof that the page closed, so only a run of failures stops the server
 MAX_FAILED_POLLS = 5
@@ -141,6 +146,14 @@ def folder(root: str, path: str) -> dict:
     except OSError:
         pass
     return {"entries": sorted(entries, key=lambda e: e["name"])}
+
+
+def ignored_files(root: str) -> dict:
+    """Return the ignored files, and whether there were too many to list them all."""
+    _, out = git(root, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", limit=IGNORED_BYTES)
+    more = len(out) > IGNORED_BYTES
+    # the last name may be cut in half
+    return {"files": names(out[:out.rfind(b"\0") + 1] if more else out), "more": more}
 
 
 def file_text(root: str, path: str) -> dict:
@@ -374,7 +387,8 @@ class Overlay:
             if reply.get("ok"):
                 self.page_id = reply["result"]["pageID"]
                 return ""
-            return reply.get("error") or "agterm refused the overlay"
+            error = reply.get("error") or "agterm refused the overlay"
+            return "close the open overlay first (Shift-Cmd-J shows a hidden one)" if "already open" in error else error
         except (ValueError, KeyError, AttributeError):
             return (res.stderr or res.stdout).strip() or f"agtermctl exited {res.returncode}"
 
@@ -418,9 +432,95 @@ class Overlay:
             if self.page_id and self.state() == "open":
                 webrev.agtermctl("session", "overlay", "close", "--target", self.session)
 
+    def say(self, text: str) -> None:
+        """Show a short message over the session. A HUD needs the overlay slot, so a taken slot gets a dialog instead."""
+        print(f"explorer: {text}", file=sys.stderr)
+        if webrev.agtermctl("session", "hud", "open", text, "--hide-after", "4", "--target", self.session).returncode != 0:
+            webrev.agtermctl("ask", text, "--button", "ok=OK", "--no-block", "--target", self.session)
+
+
+def ghostty(script: str, *args: str) -> str:
+    """Tell Ghostty to do something; raise OSError with a readable reason when it can't."""
+    res = subprocess.run(["osascript", "-e", "on run argv", "-e", f'tell application "Ghostty" to {script}', "-e", "end run", *args],
+                         stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+    if res.returncode == 0:
+        return res.stdout.strip()
+    if "(-1743)" in res.stderr:
+        raise OSError("macOS blocks scripting of Ghostty; allow it in System Settings, Privacy & Security, Automation")
+    raise OSError(res.stderr.strip() or f"osascript exited {res.returncode}")
+
+
+def ghostty_colors() -> dict[str, str]:
+    """Return Ghostty's colors under the names of agterm's css variables; {} when Ghostty doesn't tell them."""
+    program = os.path.join(os.environ.get("GHOSTTY_BIN_DIR") or "/Applications/Ghostty.app/Contents/MacOS", "ghostty")
+    colors: dict[str, str] = {}
+    # the second call lists only what differs from the defaults
+    for more in (["--default"], []):
+        try:
+            out = subprocess.run([program, "+show-config", *more], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False).stdout
+        except OSError:
+            break
+        for name, color in re.findall(r"^(background|foreground|palette) = (.+)$", out, re.M):
+            number, _, value = color.rpartition("=")
+            if re.fullmatch(r"#[0-9a-fA-F]{6}", value) and (not number or int(number) < 16):
+                colors[f"color-{number}" if number else name] = value
+    return colors
+
+
+@dataclass
+class Window:
+    """A window of its own that shows the page, and the Ghostty terminal it was started from."""
+    session: str = ""
+    # called with "" once the window is up, or with the reason why it is not
+    started: Callable[[str], None] = lambda _: None
+    proc: subprocess.Popen[str] | None = None
+    lock: object = None
+
+    def open(self, page_file: Path) -> str:
+        colors = ghostty_colors()
+        background = webrev.page_color("WEBREV_BACKGROUND") or colors.get("background") or "#1e1e1e"
+        self.proc = subprocess.Popen(["osascript", "-l", "JavaScript", str(WINDOW), str(page_file), json.dumps(colors), background],
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        noise = []
+        for line in self.proc.stdout:
+            if line.strip() == "ready":
+                self.started("")
+                return ""
+            noise.append(line.strip())
+        return " ".join(noise) or "the window did not open"
+
+    def wait_closed(self) -> None:
+        # reads on, so a chatty web view never blocks on a full pipe
+        self.proc.communicate()
+
+    def type_line(self, line: str) -> None:
+        """Paste a line into the terminal without Return; raise OSError when it can't."""
+        try:
+            ghostty("input text (item 1 of argv) to terminal id (item 2 of argv)", line, self.session)
+        except OSError as e:
+            if "(-1728)" in str(e):
+                raise OSError(f"the terminal that opened this window is closed. You can paste this into another one: {line}") from e
+            raise
+
+    def close(self) -> None:
+        self.proc.terminate()
+
+    def say(self, text: str) -> None:
+        self.started(text)
+
+    def claim(self, root: str) -> bool:
+        """Return whether this is the only window for the terminal and repo; two would overwrite each other's notes."""
+        # held until the process ends
+        self.lock = draft_path(self.session, root).with_suffix(".lock").open("w")
+        try:
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        return True
+
 
 class Server(ThreadingHTTPServer):
-    def __init__(self, root: str, overlay: Overlay) -> None:
+    def __init__(self, root: str, overlay: Overlay | Window) -> None:
         super().__init__(("127.0.0.1", 0), Handler)
         self.root = root
         self.overlay = overlay
@@ -483,6 +583,8 @@ class Handler(BaseHTTPRequestHandler):
                 draft = load_draft(self.server.draft)
                 settle(root, draft.notes + ([draft.editing] if draft.editing else []))
                 self.reply(200, json.dumps(asdict(draft)))
+            elif name == "ignored":
+                self.reply(200, json.dumps(ignored_files(root)))
             elif name == "folder":
                 self.reply(200, json.dumps(folder(root, path)))
             elif name == "file":
@@ -564,38 +666,66 @@ def page(root: str, server: Server) -> str:
     return html.replace("__EXPLORER_CSP__", PAGE_CSP.format(server=server.origin), 1)
 
 
-def say(session: str, text: str) -> None:
-    """Show a short message over the session. A HUD needs the overlay slot, so a taken slot gets a dialog instead."""
-    print(f"explorer: {text}", file=sys.stderr)
-    if webrev.agtermctl("session", "hud", "open", text, "--hide-after", "4", "--target", session).returncode != 0:
-        webrev.agtermctl("ask", text, "--button", "ok=OK", "--no-block", "--target", session)
-
-
-def explore(session: str, start: str, pane: str) -> int:
+def explore(overlay: Overlay | Window, start: str) -> int:
     root = repo_root(start)
     if not root:
-        say(session, "Code explorer: not a Git repo")
+        overlay.say("Code explorer: not a Git repo")
         return 1
-    overlay = Overlay(session, pane=pane)
+    if isinstance(overlay, Window) and not overlay.claim(root):
+        overlay.say("Code explorer: already open for this terminal and repo")
+        return 1
     # the file holds the server's token, and the user's own temp folder keeps it private
     page_file = webrev.workdir() / f"explorer-{secrets.token_hex(8)}.html"
     try:
         server = Server(root, overlay)
         page_file.write_text(page(root, server), encoding="utf-8")
     except (OSError, ValueError) as e:
-        say(session, f"Code explorer: {e}"[:200])
+        overlay.say(f"Code explorer: {e}"[:200])
         return 1
     try:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         if error := overlay.open(page_file):
-            if "already open" in error:
-                error = "close the open overlay first (Shift-Cmd-J shows a hidden one)"
-            say(session, f"Code explorer: {error}"[:200])
+            overlay.say(f"Code explorer: {error}"[:200])
             return 1
         overlay.wait_closed()
         return 0
     finally:
         page_file.unlink(missing_ok=True)
+
+
+def explore_detached(start: str) -> int:
+    """Open the window from a process of its own, so the terminal is free again once the window is up."""
+    reader, writer = os.pipe()
+    if os.fork():
+        os.close(writer)
+        with os.fdopen(reader, encoding="utf-8") as pipe:
+            reply = pipe.read()
+        if reply == "ok":
+            return 0
+        print(f"explorer: {reply or 'stopped before the window opened'}", file=sys.stderr)
+        return 1
+    code = 1
+    try:
+        # closing the terminal must not take the window and its notes along
+        os.setsid()
+        null = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(null, fd)
+
+        def started(error: str) -> None:
+            os.write(writer, (error or "ok").encode("utf-8", "replace"))
+            os.close(writer)
+
+        window = Window(started=started)
+        try:
+            # asked first, before the window takes the focus
+            window.session = ghostty("get id of focused terminal of selected tab of front window")
+            code = explore(window, start)
+        except OSError as e:
+            window.say(f"Code explorer: {e}")
+    finally:
+        # never return into the caller's copy of the program
+        os._exit(code)
 
 
 def main() -> int:
@@ -604,11 +734,13 @@ def main() -> int:
         if os.environ.get(key):
             os.environ[shell] = os.environ[key]
     session = os.environ.get("AGTERM_SESSION_ID")
-    if not session:
-        print("explorer: AGTERM_SESSION_ID is not set; it names the agterm session to open over", file=sys.stderr)
-        return 1
     try:
-        return explore(session, os.environ.get("AGT_SESSION_PWD") or os.getcwd(), os.environ.get("AGT_PANE", ""))
+        if session:
+            return explore(Overlay(session, pane=os.environ.get("AGT_PANE", "")), os.environ.get("AGT_SESSION_PWD") or os.getcwd())
+        if sys.platform == "darwin" and os.environ.get("TERM_PROGRAM") == "ghostty":
+            return explore_detached(os.getcwd())
+        print("explorer: this works in agterm (AGTERM_SESSION_ID is not set) and in Ghostty on macOS (TERM_PROGRAM is not ghostty)", file=sys.stderr)
+        return 1
     except KeyboardInterrupt:
         return 130
 

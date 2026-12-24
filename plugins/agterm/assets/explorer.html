@@ -29,6 +29,8 @@ header button.on { background: color-mix(in srgb, var(--accent) 30%, var(--bar))
 #side .row .ic { align-self: center; }
 #side .row.ign .ic { opacity: 0.5; }
 .toc-item .ic { align-self: center; }
+.toc-item.ign { color: var(--faint); }
+.toc-item.ign .ic { opacity: 0.5; }
 #side .row .nt { flex: none; color: var(--warn); }
 #side .row.ign { color: var(--faint); }
 #side .row.shown .nm { color: var(--h1); }
@@ -137,6 +139,7 @@ tr.slot .free { width: 0; }
   let unfolded = null;               // paths of the unfolded folders
   let tab = 'files';
   let ignored = false;
+  let hidden = [];                   // the ignored files, for the finder; empty while they are not shown
   const listed = new Map();          // folder path → its entries on disk, loaded while ignored files are shown
   let rows = [];                     // what the sidebar shows, headings left out
   let sel = 0;
@@ -469,6 +472,8 @@ tr.slot .free { width: 0; }
   const openFile = (path, line) => {
     unfoldTo(path);
     if (tab === 'files') drawSide(':' + path, true);
+    // an ignored file has its row only once its folders are listed
+    if (ignored && !known.has(path)) listFolders().then(() => { if (tab === 'files') drawSide(':' + path, true); }).catch(showError);
     open({path, line});
   };
   // d walks file → unstaged diff → staged diff → file, through the ones that exist
@@ -756,24 +761,36 @@ tr.slot .free { width: 0; }
     if (finding === 'notes') {
       const all = inOrder().map((note) => ({path: note.open + (note.first ? ':' + note.first : '') + (note.stale ? ' (outdated)' : '') + '  ' + note.text.split('\n')[0], pos: [], note}));
       found = q ? all.map((f) => ({f, m: fuzzy(q, f.path)})).filter((x) => x.m).sort((a, b) => b.m.score - a.m.score).map((x) => ({...x.f, pos: x.m.pos})) : all;
-    } else if (!q) found = repo.files.slice(0, FOUND_LIMIT).map((path) => ({path, pos: []}));
+    } else if (!q) found = [...repo.files, ...hidden].slice(0, FOUND_LIMIT).map((path) => ({path, pos: []}));
     else {
       const hits = [];
-      for (const path of repo.files) {
-        // a match inside the file name beats one spread over the folders, and the repo's own code beats vendor/
+      for (const path of [...repo.files, ...hidden]) {
+        // a match inside the file name beats one spread over the folders, and the repo's own code beats vendor/ and ignored files
         const from = path.lastIndexOf('/') + 1;
         const base = q.includes('/') ? null : fuzzy(q, path.slice(from));
         const m = base || fuzzy(q, path);
-        if (m) hits.push({path, pos: base ? m.pos.map((p) => p + from) : m.pos, score: m.score + (base ? 10 : 0) - (isVendor(path) ? 8 : 0)});
+        if (m) hits.push({path, pos: base ? m.pos.map((p) => p + from) : m.pos, score: m.score + (base ? 10 : 0) - (isVendor(path) || !known.has(path) ? 8 : 0)});
       }
       found = hits.sort((a, b) => b.score - a.score || a.path.length - b.path.length).slice(0, FOUND_LIMIT);
     }
     list.innerHTML = found.map((f) => {
       const hit = new Set(f.pos);
-      return '<div class="toc-item">' + (f.note ? '' : iconHTML(f.path)) + '<span class="t">' + Array.from({length: f.path.length}, (_, i) =>
+      return '<div class="toc-item' + (f.note || known.has(f.path) ? '' : ' ign') + '">' + (f.note ? '' : iconHTML(f.path)) + '<span class="t">' + Array.from({length: f.path.length}, (_, i) =>
         (hit.has(i) ? '<b class="hit">' + esc(f.path[i]) + '</b>' : esc(f.path[i]))).join('') + '</span></div>';
     }).join('') || '<div class="toc-empty">No matches</div>';
     setPick(0);
+  };
+  const loadHidden = async () => {
+    const reply = await ask('ignored');
+    if (!reply.files) throw new Error(reply.message);
+    if (!ignored) return;
+    hidden = reply.files.filter((f) => !known.has(f));
+    if (reply.more) showError('too many ignored files, so some are missing from this list');
+    if (finder.hidden || finding !== 'files') return;
+    const at = found[pick];
+    find();
+    // the list opened before the files came, so the pick may have moved already
+    if (at) setPick(found.findIndex((f) => f.path === at.path));
   };
   const openFinder = (what) => {
     // the open editor keeps the keyboard, so the list must not open over it
@@ -784,6 +801,7 @@ tr.slot .free { width: 0; }
     finder.hidden = false;
     query.value = what === 'text' && search ? search.typed : '';
     find();
+    if (what === 'files' && ignored) loadHidden().catch(showError);
     query.focus();
     query.select();
   };
@@ -857,7 +875,7 @@ tr.slot .free { width: 0; }
   const SCROLL = {ArrowDown: () => scrollMain(72), ArrowUp: () => scrollMain(-72), PageDown: () => pageMain(1), PageUp: () => pageMain(-1)};
   const toggleIgnored = async () => {
     ignored = !ignored;
-    if (ignored) await listFolders();
+    if (ignored) await listFolders(); else hidden = [];
     drawSide();
   };
   const toggleSource = () => {

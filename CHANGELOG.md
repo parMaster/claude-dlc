@@ -4,6 +4,12 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## agterm 2.12.0 - 2026-12-24
+
+- The code explorer works in plain Ghostty on macOS too. The same command opens the page in a window of its own,
+  and Submit types the line into the terminal it was started from. The README has an example key for it.
+- `⌘P` in the code explorer finds ignored files too, while `i` shows them.
+
 ## agterm 2.11.0 - 2026-12-24
 
 - The code explorer shows a file icon in the file list, the changes list and the `⌘P` list. The icons are VS
