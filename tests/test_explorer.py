@@ -208,18 +208,32 @@ class TestServer(RepoCase):
         threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
         self.addCleanup(self.server.shutdown)
 
-    def ask(self, name: str, query: object = None, token: object = None, host: str = "", method: str = "GET") -> tuple:
+    def ask(self, name: str, query: object = None, token: object = None, host: str = "", method: str = "GET",
+            origin: str = "") -> tuple:
         conn = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=5)
         self.addCleanup(conn.close)
         path = f"/{self.server.token if token is None else token}/{name}" + (f"?{urlencode(query)}" if query else "")
-        conn.request(method, path, headers={"Host": host or self.server.host})
+        conn.request(method, path, headers={"Host": host or self.server.host, **({"Origin": origin} if origin else {})})
         res = conn.getresponse()
+        self.allowed = res.getheader("Access-Control-Allow-Origin")
         return res.status, res.read().decode()
 
-    def test_serves_page_and_data(self) -> None:
-        code, page = self.ask("")
-        self.assertEqual(code, 200)
+    def test_page_calls_only_its_server(self) -> None:
+        page = explorer.page(self.root, self.server)
         self.assertNotIn("__WEBREV_", page)
+        self.assertNotIn("__EXPLORER_", page)
+        self.assertIn(f"connect-src {self.server.origin};", page)
+        self.assertIn(json.dumps(self.server.url), page)
+
+    def test_answers_the_local_page_only(self) -> None:
+        # the page is a local file, whose fetch() calls carry Origin: null
+        for origin, allowed in (("null", "null"), ("", None), ("https://evil.example", None)):
+            self.assertEqual(self.ask("tree", origin=origin)[0], 200)
+            self.assertEqual(self.allowed, allowed)
+
+    def test_serves_data(self) -> None:
+        # the page is no longer served: it opens from a file
+        self.assertEqual(self.ask("")[0], 404)
         self.assertEqual(json.loads(self.ask("tree")[1])["untracked"][0], {"path": "in", "mark": "?"})
         for path in ("a.txt", "in"):
             self.assertEqual(self.ask("file", {"path": path}), (200, '{"text": "one\\n"}'))
@@ -274,7 +288,8 @@ class TestLifecycle(RepoCase):
 
     def start(self, folder: Path) -> subprocess.Popen:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("AGTERM", "AGT_", "WEBREV_"))}
-        env.update(AGTERMCTL=str(self.bin / "agtermctl"), AGT_SESSION_ID="S", AGT_SESSION_PWD=str(folder), AGT_SOCKET="/tmp/a b.sock")
+        env.update(AGTERMCTL=str(self.bin / "agtermctl"), AGT_SESSION_ID="S", AGT_SESSION_PWD=str(folder), AGT_SOCKET="/tmp/a b.sock",
+                   TMPDIR=str(self.tmp))
         run = f"import sys; sys.path.insert(0, sys.argv[1]); import explorer; explorer.POLL_SECONDS = {POLL}; sys.exit(explorer.main())"
         proc = subprocess.Popen([sys.executable, "-c", run, str(SCRIPTS)], env=env, cwd="/", stderr=subprocess.DEVNULL)
         self.addCleanup(proc.wait)
@@ -296,8 +311,10 @@ class TestLifecycle(RepoCase):
         sub.mkdir()
         proc = self.start(sub)
         self.wait_for("tree --json")
-        self.assertRegex(self.log(), r"session overlay open --url http://127\.0\.0\.1:\d+/\S+/ --js --chromeless --size-percent 95 "
-                                     r"--target S --json --socket /tmp/a b\.sock")
+        self.assertRegex(self.log(), r"session overlay open --html \S+/webrev/explorer-[0-9a-f]{16}\.html --js --chromeless "
+                                     r"--size-percent 95 --target S --json --socket /tmp/a b\.sock")
+        page_files = list((self.tmp / "webrev").glob("explorer-*.html"))
+        self.assertEqual(len(page_files), 1)
         # hidden, then moved out of the frontmost window: the page still exists, so the server must stay
         (self.bin / "page").write_text('{"htmlOverlays":[{"id":"PAGE-1","hidden":true}]}')
         (self.bin / "other-window").touch()
@@ -307,6 +324,7 @@ class TestLifecycle(RepoCase):
         self.assertNotIn("--window W3", self.log())
         (self.bin / "page").write_text("{}")
         self.assertEqual(proc.wait(6), 0)
+        self.assertFalse(page_files[0].exists())
 
     def test_stops_when_agterm_is_gone(self) -> None:
         overlay = explorer.Overlay("S", "PAGE-1")

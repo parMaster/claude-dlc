@@ -250,11 +250,11 @@ command "Code Explorer" cmd+shift+e /bin/zsh -c 'exec python3 "$0"' ~/.claude/pl
 | `q` | close |
 
 ```
-key ─▶ explorer.py ─▶ server on 127.0.0.1 ─▶ overlay with the page
-              └─ stops a few seconds after the overlay closes
+key ─▶ explorer.py ─┬─ server on 127.0.0.1, stops a few seconds after the overlay closes
+                    └─ page file ─▶ overlay ─▶ fetch() to the server
 ```
 
-The server answers only its own page: the address holds a random token. It refuses any path that leads outside the repo, and it never changes the repo or the index. The page uses the terminal theme, or webrev's `WEBREV_BACKGROUND` and `WEBREV_FOREGROUND` from `~/.zshenv`. Needs agterm 0.48+, `git` and `python3` 3.9+; macOS's own `python3` is enough.
+The page opens as a local file, so it paints dark at once; a page loaded from the server flashed white first. The server answers only its own page: the address holds a random token. It refuses any path that leads outside the repo, and it never changes the repo or the index. The page uses the terminal theme, or webrev's `WEBREV_BACKGROUND` and `WEBREV_FOREGROUND` from `~/.zshenv`. Needs agterm 0.48+, `git` and `python3` 3.9+; macOS's own `python3` is enough.
 
 #### Optional agterm key commands
 

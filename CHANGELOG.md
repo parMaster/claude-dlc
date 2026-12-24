@@ -4,6 +4,12 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## agterm 2.8.1 - 2026-12-24
+
+- The code explorer no longer flashes white as it opens. Its page now opens as a local file, as webrev's
+  does, and fetches the repo from the server on 127.0.0.1. A page loaded from the server showed the web
+  view's white until it was first drawn.
+
 ## agterm 2.8.0 - 2026-12-23
 
 - New code explorer: an agterm key opens the session's repo in an overlay, read only. It shows the file

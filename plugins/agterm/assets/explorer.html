@@ -2,6 +2,7 @@
 <html data-style="__WEBREV_STYLE__">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="__EXPLORER_CSP__">
 <title>__WEBREV_TITLE__</title>
 <style>
 /*__WEBREV_SHARED_CSS__*/
@@ -94,7 +95,10 @@ html:not([data-style="terminal"]) #doc { font-size: 17px; }
 <script>
 (() => {
   const {applyTheme, esc, highlightLines, codeHTML, renderMarkdown, fuzzy} = webrevShared;
-  applyTheme(JSON.parse(document.getElementById('page-data').textContent));
+  const pageData = JSON.parse(document.getElementById('page-data').textContent);
+  applyTheme(pageData);
+  // the page is a local file, so every call names the server in full
+  const server = pageData.server;
   const $ = (id) => document.getElementById(id);
   const side = $('side');
   const main = $('main');
@@ -123,7 +127,7 @@ html:not([data-style="terminal"]) #doc { font-size: 17px; }
 
   const showError = (e) => { $('error').textContent = e ? String(e.message || e) : ''; };
   const ask = async (name, params) => {
-    const res = await fetch(name + (params ? '?' + new URLSearchParams(params) : ''));
+    const res = await fetch(server + name + (params ? '?' + new URLSearchParams(params) : ''));
     const text = await res.text();
     if (!res.ok) return {message: JSON.parse(text).error, text: undefined};
     return JSON.parse(text);
@@ -369,7 +373,7 @@ html:not([data-style="terminal"]) #doc { font-size: 17px; }
   };
   const close = () => {
     // the web view may refuse to close itself, and then the server closes the overlay
-    setTimeout(() => fetch('close', {method: 'POST'}).catch(showError), 200);
+    setTimeout(() => fetch(server + 'close', {method: 'POST'}).catch(showError), 200);
     window.close();
   };
 

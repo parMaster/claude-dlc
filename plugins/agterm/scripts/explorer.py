@@ -3,7 +3,7 @@
 
 Usage: explorer.py      started from an agterm key, it opens over the session the key was pressed in
 
-It serves the page on 127.0.0.1 and stops once the overlay is closed. Runs on macOS's own python3 (3.9).
+The page is a local file that asks a server on 127.0.0.1 for the repo; the server stops once the overlay is closed. Runs on macOS's own python3 (3.9).
 """
 
 from __future__ import annotations
@@ -33,8 +33,11 @@ POLL_SECONDS = 1.5
 MAX_FAILED_POLLS = 5
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)")
 DIFF_NOTES = ("old mode ", "new mode ", "new file mode ", "deleted file mode ", "rename from ", "rename to ", "* Unmerged")
-CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: data:; "
-       "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+# the page's own policy, sent in a meta tag because it is a local file; {server} is the one place it may call
+PAGE_CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: data:; "
+            "connect-src {server}; base-uri 'none'; form-action 'none'")
+# the replies are data, never a page to run
+CSP = "default-src 'none'; frame-ancestors 'none'"
 
 
 class Refused(Exception):
@@ -210,9 +213,10 @@ class Overlay:
     page_id: str = ""
     lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def open(self, url: str) -> str:
+    def open(self, page_file: Path) -> str:
         """Open the page and return "", or why it did not open."""
-        res = webrev.agtermctl("session", "overlay", "open", "--url", url, "--js", "--chromeless", "--size-percent", "95",
+        # a local file paints at once; a URL showed the web view's white until the first response was drawn
+        res = webrev.agtermctl("session", "overlay", "open", "--html", str(page_file), "--js", "--chromeless", "--size-percent", "95",
                                "--target", self.session, "--json")
         try:
             reply = json.loads(res.stdout)
@@ -265,7 +269,8 @@ class Server(ThreadingHTTPServer):
         self.overlay = overlay
         self.token = secrets.token_urlsafe(24)
         self.host = f"127.0.0.1:{self.server_address[1]}"
-        self.url = f"http://{self.host}/{self.token}/"
+        self.origin = f"http://{self.host}"
+        self.url = f"{self.origin}/{self.token}/"
 
     def server_bind(self) -> None:
         # HTTPServer looks up the host name here, which can stall for seconds and is never used
@@ -291,6 +296,9 @@ class Handler(BaseHTTPRequestHandler):
                             ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
                             ("Referrer-Policy", "no-referrer"), ("Content-Security-Policy", CSP)):
             self.send_header(name, value)
+        # the page is a local file, whose origin is "null"; the token in the path still keeps other pages out
+        if self.headers.get("Origin") == "null":
+            self.send_header("Access-Control-Allow-Origin", "null")
         self.end_headers()
         self.wfile.write(data)
 
@@ -311,9 +319,7 @@ class Handler(BaseHTTPRequestHandler):
         query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query, keep_blank_values=True).items()}
         root, path = self.server.root, query.get("path", "")
         try:
-            if name == "":
-                self.reply(200, page(root), "text/html")
-            elif name == "tree":
+            if name == "tree":
                 self.reply(200, json.dumps(tree(root)))
             elif name == "folder":
                 self.reply(200, json.dumps(folder(root, path)))
@@ -335,10 +341,13 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404, '{"error": "no such page"}')
 
 
-def page(root: str) -> str:
+def page(root: str, server: Server) -> str:
     # the page looks like webrev, so it follows webrev's color settings
-    data = {"background": webrev.page_color("WEBREV_BACKGROUND"), "foreground": webrev.page_color("WEBREV_FOREGROUND")}
-    return webrev.fill_template(TEMPLATE, os.path.basename(root), "", data)
+    data = {"background": webrev.page_color("WEBREV_BACKGROUND"), "foreground": webrev.page_color("WEBREV_FOREGROUND"),
+            "server": server.url}
+    html = webrev.fill_template(TEMPLATE, os.path.basename(root), "", data)
+    # the first match is the meta tag, which comes before the title and the page data
+    return html.replace("__EXPLORER_CSP__", PAGE_CSP.format(server=server.origin), 1)
 
 
 def say(session: str, text: str) -> None:
@@ -354,20 +363,25 @@ def explore(session: str, start: str) -> int:
         say(session, "Code explorer: not a Git repo")
         return 1
     overlay = Overlay(session)
+    # the file holds the server's token, and the user's own temp folder keeps it private
+    page_file = webrev.workdir() / f"explorer-{secrets.token_hex(8)}.html"
     try:
-        page(root)
         server = Server(root, overlay)
+        page_file.write_text(page(root, server), encoding="utf-8")
     except (OSError, ValueError) as e:
         say(session, f"Code explorer: {e}"[:200])
         return 1
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    if error := overlay.open(server.url):
-        if "already open" in error:
-            error = "close the open overlay first (Shift-Cmd-J shows a hidden one)"
-        say(session, f"Code explorer: {error}"[:200])
-        return 1
-    overlay.wait_closed()
-    return 0
+    try:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        if error := overlay.open(page_file):
+            if "already open" in error:
+                error = "close the open overlay first (Shift-Cmd-J shows a hidden one)"
+            say(session, f"Code explorer: {error}"[:200])
+            return 1
+        overlay.wait_closed()
+        return 0
+    finally:
+        page_file.unlink(missing_ok=True)
 
 
 def main() -> int:
