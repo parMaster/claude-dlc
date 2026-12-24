@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Browse the Git repo of an agterm session, read only, in an overlay: files, rendered markdown and diffs.
+"""Browse the Git repo of an agterm session in an overlay, and leave review notes on its files and diffs.
 
 Usage: explorer.py      started from an agterm key, it opens over the session the key was pressed in
 
-The page is a local file that asks a server on 127.0.0.1 for the repo; the server stops once the overlay is closed. Runs on macOS's own python3 (3.9).
+The page is a local file that asks a server on 127.0.0.1 for the repo; the server stops once the overlay is closed.
+The repo is never changed: notes are kept in webrev's temp folder, and a submit types their path into the pane. Runs on macOS's own python3 (3.9).
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -17,7 +19,7 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socketserver import TCPServer
@@ -33,6 +35,14 @@ POLL_SECONDS = 1.5
 MAX_FAILED_POLLS = 5
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)")
 DIFF_NOTES = ("old mode ", "new mode ", "new file mode ", "deleted file mode ", "rename from ", "rename to ", "* Unmerged")
+# what a note is about: the file on disk, the staged file, or a line that the unstaged or the staged diff removes
+VERSIONS = ("disk", "staged", "old-unstaged", "old-staged")
+REVIEW_HEAD = """Review notes on the repo {root}
+
+Answer a note that asks a question in chat and change nothing for it. Treat every other note as a change to make.
+Each note names a file and a line, and quotes the line. (+) is an added line, (-) a removed line under its old number, \
+and "staged" means the staged version of the file. "outdated" means the line is gone since the note was written.
+"""
 # the page's own policy, sent in a meta tag because it is a local file; {server} is the one place it may call
 PAGE_CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: data:; "
             "connect-src {server}; base-uri 'none'; form-action 'none'")
@@ -207,10 +217,148 @@ def diff(root: str, path: str, old: str, group: str) -> dict:
 
 
 @dataclass
+class Note:
+    """A review note; path is the file it is about, and open is the file the page shows it in, which differs after a rename."""
+    id: str
+    path: str
+    open: str
+    version: str
+    sign: str
+    # source lines, both 0 for a note on the whole file
+    first: int
+    last: int
+    text: str
+    # the noted lines and their neighbors, None where the page did not show one
+    quote: str = ""
+    before: str | None = None
+    after: str | None = None
+    stale: bool = False
+
+
+def parse_note(item: object) -> Note:
+    if not isinstance(item, dict) or set(item) - {f.name for f in fields(Note)}:
+        raise ValueError("not a note")
+    try:
+        note = Note(**item)
+    except TypeError as e:
+        raise ValueError("a note misses a field") from e
+    texts = (note.id, note.path, note.open, note.text, note.quote, note.before or "", note.after or "")
+    if not all(isinstance(t, str) for t in texts) or note.version not in VERSIONS or note.sign not in (" ", "+", "-"):
+        raise ValueError("a note has a bad field")
+    if type(note.first) is not int or type(note.last) is not int or not 0 <= note.first <= note.last or type(note.stale) is not bool:
+        raise ValueError("a note has a bad line")
+    return note
+
+
+@dataclass
+class Draft:
+    """The notes not submitted yet, and the one whose editor is open."""
+    notes: list[Note] = field(default_factory=list)
+    editing: Note | None = None
+
+
+def parse_draft(body: str) -> Draft:
+    data = json.loads(body)
+    if not isinstance(data, dict) or not isinstance(data.get("notes"), list):
+        raise ValueError("notes must be a list")
+    return Draft([parse_note(n) for n in data["notes"]], parse_note(data["editing"]) if data.get("editing") else None)
+
+
+def draft_path(session: str, root: str) -> Path:
+    folder = webrev.workdir() / "drafts"
+    folder.mkdir(exist_ok=True)
+    return folder / (hashlib.sha256(f"{session}\0{root}".encode()).hexdigest()[:16] + ".json")
+
+
+def load_draft(path: Path) -> Draft:
+    try:
+        return parse_draft(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return Draft()
+
+
+def save_draft(path: Path, draft: Draft) -> None:
+    if not draft.notes and not draft.editing:
+        path.unlink(missing_ok=True)
+        return
+    tmp = path.with_name(f"{path.name}.{secrets.token_hex(4)}")
+    tmp.write_text(json.dumps(asdict(draft)), encoding="utf-8")
+    tmp.replace(path)
+
+
+def version_lines(root: str, path: str, version: str) -> list[str]:
+    """Return the lines of one version of a file, [] when it has none to show."""
+    try:
+        resolve(root, path)
+        if version == "disk":
+            text = file_text(root, path).get("text")
+        else:
+            # during a conflict the index holds "ours" as stage 2 and no stage 0
+            text = None
+            for name in ([f"HEAD:{path}"] if version == "old-staged" else [f":0:{path}", f":2:{path}"]):
+                code, out = git(root, "cat-file", "blob", name, limit=MAX_BYTES)
+                if code == 0 and len(out) <= MAX_BYTES:
+                    text = out.decode("utf-8", "replace")
+                    break
+    except Refused:
+        return []
+    return [] if text is None else [line.rstrip("\r") for line in text.split("\n")]
+
+
+def settle(root: str, notes: list[Note]) -> None:
+    """Move each note to where its lines are now; mark it stale when they are gone."""
+    known: dict[tuple[str, str], list[str]] = {}
+    for note in notes:
+        if note.first == 0:
+            continue
+        key = (note.path, note.version)
+        if key not in known:
+            known[key] = version_lines(root, *key)
+        lines = known[key]
+        quote = [q.rstrip("\r") for q in note.quote.split("\n")]
+        size = len(quote)
+
+        def around(at: int) -> tuple[str | None, str | None]:
+            return (lines[at - 1] if at else None, lines[at + size] if at + size < len(lines) else None)
+
+        def rank(at: int) -> tuple[int, int]:
+            # a line such as "}" is found many times, so its neighbors tell the copies apart, then the distance
+            before, after = around(at)
+            same = (note.before is not None and before == note.before.rstrip("\r")) + (note.after is not None and after == note.after.rstrip("\r"))
+            return same, -abs(at + 1 - note.first)
+
+        found = [at for at in range(len(lines) - size + 1) if lines[at] == quote[0] and lines[at:at + size] == quote]
+        note.stale = not found
+        if found:
+            at = max(found, key=rank)
+            note.first, note.last = at + 1, at + size
+            note.before, note.after = around(at)
+
+
+def review_text(root: str, notes: list[Note]) -> str:
+    """Return the notes as webrev's annotation records, sorted by file and line, under a word to the agent."""
+    out = [REVIEW_HEAD.format(root=root)]
+    for note in sorted(notes, key=lambda n: (n.path, n.first, n.last, VERSIONS.index(n.version))):
+        # a line break in a file name must not start a line of its own
+        path = note.path.replace("\n", "\\n")
+        if note.first == 0:
+            head = f"## {path} (file-level)"
+        else:
+            head = f"## {path}:{webrev.span_label([note.first, note.last])} ({note.sign})"
+            head += " staged" if note.version in ("staged", "old-staged") else ""
+            head += " outdated" if note.stale else ""
+        quote = [f"> {q}".rstrip() for q in note.quote.split("\n")] if note.first else []
+        body = [" " + line if line.lstrip().startswith("## ") else line for line in note.text.rstrip().splitlines()]
+        out.append("\n".join([head, *quote, *body]) + "\n")
+    return "\n".join(out)
+
+
+@dataclass
 class Overlay:
-    """The agterm overlay that shows the page."""
+    """The agterm overlay that shows the page, and the pane its key was pressed in."""
     session: str
     page_id: str = ""
+    pane: str = ""
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def open(self, page_file: Path) -> str:
@@ -255,6 +403,12 @@ class Overlay:
                 return
             failed = failed + 1 if state == "unknown" else 0
 
+    def type_line(self, line: str) -> None:
+        """Type a line into the pane without Return; raise OSError when agterm refuses."""
+        res = webrev.agtermctl("session", "type", line, "--target", self.session, *(["--pane", self.pane] if self.pane else []))
+        if res.returncode != 0:
+            raise OSError((res.stderr or res.stdout).strip() or f"agtermctl exited {res.returncode}")
+
     def close(self) -> None:
         # the page may already be gone, and then the slot can hold someone else's overlay
         with self.lock:
@@ -267,6 +421,7 @@ class Server(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), Handler)
         self.root = root
         self.overlay = overlay
+        self.draft = draft_path(overlay.session, root)
         self.token = secrets.token_urlsafe(24)
         self.host = f"127.0.0.1:{self.server_address[1]}"
         self.origin = f"http://{self.host}"
@@ -321,6 +476,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if name == "tree":
                 self.reply(200, json.dumps(tree(root)))
+            elif name == "notes":
+                draft = load_draft(self.server.draft)
+                settle(root, draft.notes + ([draft.editing] if draft.editing else []))
+                self.reply(200, json.dumps(asdict(draft)))
             elif name == "folder":
                 self.reply(200, json.dumps(folder(root, path)))
             elif name == "file":
@@ -331,12 +490,63 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(404, '{"error": "no such page"}')
         except Refused:
             self.reply(403, '{"error": "This path leads outside the repo."}')
+        except (OSError, ValueError) as e:
+            self.fail(500, str(e))
+
+    def fail(self, code: int, why: str) -> None:
+        self.reply(code, json.dumps({"error": why}))
+
+    def body(self) -> str | None:
+        """Return the request's text, or None once a request without a sane size is refused."""
+        size = self.headers.get("Content-Length") or ""
+        if not size.isdigit():
+            self.fail(411, "no size given")
+            return None
+        if int(size) > MAX_BYTES:
+            self.fail(413, f"The notes are too large: over {MAX_BYTES:,} bytes.")
+            return None
+        return self.rfile.read(int(size)).decode("utf-8", "replace")
+
+    def notes(self, name: str) -> None:
+        body = self.body()
+        if body is None:
+            return
+        server = self.server
+        try:
+            draft = parse_draft(body)
+        except ValueError as e:
+            self.fail(400, str(e))
+            return
+        try:
+            if name == "notes":
+                save_draft(server.draft, draft)
+                self.reply(200, "{}")
+                return
+            settle(server.root, draft.notes)
+            if name == "settle":
+                self.reply(200, json.dumps(asdict(draft)))
+                return
+            if not draft.notes:
+                self.fail(400, "no notes to submit")
+                return
+            review = webrev.workdir() / f"review-{secrets.token_hex(4)}.md"
+            review.write_text(review_text(server.root, draft.notes), encoding="utf-8")
+            # typed while the page is open, so a refusal can still be shown there; the process ends soon after it closes
+            server.overlay.type_line(f"Address my code review notes in {review}")
+            server.draft.unlink(missing_ok=True)
+        except OSError as e:
+            self.fail(500, f"The notes are not submitted: {e}" if name == "submit" else f"The notes are not saved: {e}")
+            return
+        self.reply(200, "{}")
+        server.overlay.close()
 
     def do_POST(self) -> None:
         name = self.route()
         if name == "close":
             self.reply(200, "{}")
             self.server.overlay.close()
+        elif name in ("notes", "settle", "submit"):
+            self.notes(name)
         elif name is not None:
             self.reply(404, '{"error": "no such page"}')
 
@@ -357,12 +567,12 @@ def say(session: str, text: str) -> None:
         webrev.agtermctl("ask", text, "--button", "ok=OK", "--no-block", "--target", session)
 
 
-def explore(session: str, start: str) -> int:
+def explore(session: str, start: str, pane: str) -> int:
     root = repo_root(start)
     if not root:
         say(session, "Code explorer: not a Git repo")
         return 1
-    overlay = Overlay(session)
+    overlay = Overlay(session, pane=pane)
     # the file holds the server's token, and the user's own temp folder keeps it private
     page_file = webrev.workdir() / f"explorer-{secrets.token_hex(8)}.html"
     try:
@@ -394,7 +604,7 @@ def main() -> int:
         print("explorer: AGTERM_SESSION_ID is not set; it names the agterm session to open over", file=sys.stderr)
         return 1
     try:
-        return explore(session, os.environ.get("AGT_SESSION_PWD") or os.getcwd())
+        return explore(session, os.environ.get("AGT_SESSION_PWD") or os.getcwd(), os.environ.get("AGT_PANE", ""))
     except KeyboardInterrupt:
         return 130
 

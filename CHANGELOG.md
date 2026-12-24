@@ -4,6 +4,14 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## agterm 2.9.0 - 2026-12-24
+
+- The code explorer takes review notes on code, markdown, diff lines and whole files. Submit saves them to a
+  file and types a one-line prompt with its path into the pane the key was pressed in, without Return.
+- Closing the explorer keeps the notes, a half-written one included. A note follows its line when the file
+  changes, and is marked outdated when the line is gone.
+- `Shift` with the arrows or page keys scrolls the file while the file list keeps the focus.
+
 ## agterm 2.8.1 - 2026-12-24
 
 - The code explorer no longer flashes white as it opens. Its page now opens as a local file, as webrev's

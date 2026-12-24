@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks for explorer.py: what it reads from Git, what it refuses, and when it stops."""
+"""Checks for explorer.py: what it reads from Git, what it refuses, how it keeps and submits notes, and when it stops."""
 
 import hashlib
 import http.client
@@ -195,9 +195,88 @@ class TestGit(RepoCase):
         self.assertEqual((hashlib.sha256(index.read_bytes()).hexdigest(), index.stat().st_mtime_ns), before)
 
 
+def note(path: str, first: int, quote: str, **more: object) -> dict:
+    """Return a note as the page sends it."""
+    return {"id": f"{path}:{first}", "path": path, "open": path, "version": "disk", "sign": " ", "first": first,
+            "last": first + quote.count("\n") if first else 0, "text": "fix", "quote": quote, "before": None, "after": None, "stale": False, **more}
+
+
+class TestNotes(RepoCase):
+    def settled(self, *items: dict) -> list:
+        notes = [explorer.parse_note(n) for n in items]
+        explorer.settle(self.root, notes)
+        return [(n.first, n.last, n.stale) for n in notes]
+
+    def test_note_follows_its_lines(self) -> None:
+        self.write("a.txt", "new\nnew\none\ntwo\nthree\n")
+        self.assertEqual(self.settled(note("a.txt", 1, "one"), note("a.txt", 2, "two\nthree"), note("a.txt", 4, "gone"), note("a.txt", 0, ""),
+                                      note("missing", 1, "x"), note("../secret", 1, "x")),
+                         [(3, 3, False), (4, 5, False), (4, 4, True), (0, 0, False), (1, 1, True), (1, 1, True)])
+
+    def test_neighbors_tell_equal_lines_apart(self) -> None:
+        self.write("a.go", "f1\n}\nf2\n}\nf3\n}\nend\n")
+        self.assertEqual(self.settled(note("a.go", 2, "}", before="f3", after="end"), note("a.go", 5, "}")), [(6, 6, False), (4, 4, False)])
+
+    def test_each_version_has_its_own_lines(self) -> None:
+        self.commit(**{"a.txt": "one\ntwo\n"})
+        self.write("a.txt", "staged\ntwo\n")
+        self.git("add", "a.txt")
+        self.write("a.txt", "top\ntop\ndisk\ntwo\n")
+        self.assertEqual(self.settled(*[note("a.txt", 1, q, version=v) for q, v in (
+            ("disk", "disk"), ("staged", "staged"), ("staged", "old-unstaged"), ("one", "old-staged"), ("staged", "disk"), ("one", "staged"))]),
+            [(3, 3, False), (1, 1, False), (1, 1, False), (1, 1, False), (1, 1, True), (1, 1, True)])
+
+    def test_review_text(self) -> None:
+        notes = [note("b.go", 10, "\treturn nil", sign="+", version="staged", text="swallows the error\n## b.go:1 ( )\nend\n"),
+                 note("b.go", 9, "old()", sign="-", version="old-unstaged", stale=True), note("b.go", 0, "", text="split it"),
+                 note("a.md", 3, "one\n\ntwo", text="why ??")]
+        text = explorer.review_text("/r", [explorer.parse_note(n) for n in notes])
+        self.assertIn("Answer a note that asks a question in chat", text)
+        self.assertEqual(text[text.index("## "):], """## a.md:3-5 ( )
+> one
+>
+> two
+why ??
+
+## b.go (file-level)
+split it
+
+## b.go:9 (-) outdated
+> old()
+fix
+
+## b.go:10 (+) staged
+> \treturn nil
+swallows the error
+ ## b.go:1 ( )
+end
+""")
+        # a line break of any kind in a name or a note cannot start a record
+        for n in (note("x\n## y:1 ( )", 1, "q"), note("x", 1, "q", text="a\r## y:1 ( )"), note("x", 1, "q", text="a\u2028## y:1 ( )")):
+            self.assertEqual(sum(line.startswith("## ") for line in explorer.review_text("/r", [explorer.parse_note(n)]).splitlines()), 1)
+
+    def test_draft_is_kept_per_session_and_repo(self) -> None:
+        with mock.patch.object(explorer.webrev, "workdir", return_value=self.tmp):
+            path = explorer.draft_path("S", "/r")
+            self.assertEqual(len({path, explorer.draft_path("S2", "/r"), explorer.draft_path("S", "/r2")}), 3)
+            draft = explorer.parse_draft(json.dumps({"notes": [note("a", 1, "x")], "editing": note("b", 2, "y", text="half")}))
+            explorer.save_draft(path, draft)
+            self.assertEqual(explorer.load_draft(path), draft)
+            path.write_text("not json")
+            self.assertEqual(explorer.load_draft(path), explorer.Draft())
+            explorer.save_draft(path, explorer.Draft())
+            self.assertEqual(list(path.parent.iterdir()), [])
+
+
 class TestServer(RepoCase):
     def setUp(self) -> None:
         super().setUp()
+        work = self.tmp / "work"
+        work.mkdir()
+        patch = mock.patch.object(explorer.webrev, "workdir", return_value=work)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.work = work
         self.commit(**{"a.txt": "one\n"})
         (self.tmp / "secret").write_text("secret")
         (self.repo / "out").symlink_to(self.tmp / "secret")
@@ -209,11 +288,12 @@ class TestServer(RepoCase):
         self.addCleanup(self.server.shutdown)
 
     def ask(self, name: str, query: object = None, token: object = None, host: str = "", method: str = "GET",
-            origin: str = "") -> tuple:
+            origin: str = "", body: object = None, headers: object = None) -> tuple:
         conn = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=5)
         self.addCleanup(conn.close)
         path = f"/{self.server.token if token is None else token}/{name}" + (f"?{urlencode(query)}" if query else "")
-        conn.request(method, path, headers={"Host": host or self.server.host, **({"Origin": origin} if origin else {})})
+        conn.request(method, path, body if body is None or isinstance(body, str) else json.dumps(body),
+                     {"Host": host or self.server.host, **({"Origin": origin} if origin else {}), **(headers or {})})
         res = conn.getresponse()
         self.allowed = res.getheader("Access-Control-Allow-Origin")
         return res.status, res.read().decode()
@@ -249,7 +329,9 @@ class TestServer(RepoCase):
                 self.assertEqual(self.ask(name, token=token.encode("utf-8").decode("latin-1") if token != "é" else "%C3%A9")[0], 403)
             for host in ("evil.example", "localhost", f"evil.example:{self.server.server_address[1]}"):
                 self.assertEqual(self.ask(name, host=host)[0], 403)
-        self.assertEqual(self.ask("close", token="wrong", method="POST")[0], 403)
+        for name in ("close", "notes", "settle", "submit"):
+            self.assertEqual(self.ask(name, token="wrong", method="POST", body={"notes": []})[0], 403)
+            self.assertEqual(self.ask(name, host="evil.example", method="POST", body={"notes": []})[0], 403)
 
     def test_refuses_paths_outside_the_repo(self) -> None:
         for path in ("../secret", "x/../../secret", str(self.tmp / "secret"), "out", "outdir/secret", "outdir", ".git/config",
@@ -261,6 +343,51 @@ class TestServer(RepoCase):
                 self.assertEqual(code, 403, (name, path))
                 self.assertNotIn("secret", body)
         self.assertEqual(self.ask("diff", {"path": "a.txt", "old": "../secret", "group": "staged"})[0], 403)
+
+    def test_notes_survive_closing(self) -> None:
+        half = note("a.txt", 1, "one", id="h", text="half")
+        self.assertEqual(self.ask("notes", method="POST", body={"notes": [note("a.txt", 1, "one")], "editing": half})[0], 200)
+        # another run of the explorer finds them, at the line's new place
+        self.write("a.txt", "top\none\n")
+        again = explorer.Server(self.root, explorer.Overlay("S"))
+        self.addCleanup(again.server_close)
+        self.server.draft = again.draft
+        got = json.loads(self.ask("notes")[1])
+        self.assertEqual([(n["first"], n["text"]) for n in (got["notes"][0], got["editing"])], [(2, "fix"), (2, "half")])
+        self.assertEqual(json.loads(self.ask("settle", method="POST", body={"notes": [half]})[1])["notes"][0]["first"], 2)
+
+    def test_refuses_bad_notes(self) -> None:
+        good = note("a.txt", 1, "one")
+        for body in ("", "x", "[]", {"notes": 1}, {"notes": [1]}, {"notes": [{"id": "x"}]}, {"notes": [{**good, "extra": 1}]}, {"notes": [{**good, "first": "1"}]},
+                     {"notes": [{**good, "last": 0}]}, {"notes": [{**good, "version": "x"}]}, {"notes": [{**good, "text": None}]}, {"notes": [{**good, "before": 5}]}):
+            self.assertEqual(self.ask("notes", method="POST", body=body)[0], 400, body)
+        self.assertEqual(self.ask("notes", method="POST", headers={"Content-Length": str(explorer.MAX_BYTES + 1)})[0], 413)
+        self.assertEqual(self.ask("notes", method="POST", headers={"Content-Length": "-1"})[0], 411)
+        self.assertEqual(self.ask("submit", method="POST", body={"notes": []})[0], 400)
+        self.assertFalse(self.server.draft.exists())
+
+    def test_submit_types_one_line_into_the_pane(self) -> None:
+        body = {"notes": [note("a.txt", 1, "one")]}
+        for pane in ("", "right", "scratch"):
+            self.server.overlay.pane = pane
+            self.ask("notes", method="POST", body=body)
+            with mock.patch.object(explorer.webrev, "agtermctl", return_value=subprocess.CompletedProcess([], 1, "", "no such pane")):
+                code, reply = self.ask("submit", method="POST", body=body)
+            self.assertEqual(code, 500)
+            self.assertIn("no such pane", json.loads(reply)["error"])
+            self.assertTrue(self.server.draft.exists())
+            for f in self.work.glob("review-*.md"):
+                f.unlink()
+            with mock.patch.object(explorer.webrev, "agtermctl", return_value=subprocess.CompletedProcess([], 0, '{"result":{"windows":[]}}', "")) as m:
+                self.assertEqual(self.ask("submit", method="POST", body=body)[0], 200)
+                review, = self.work.glob("review-*.md")
+                # typed before anything else, since the process ends once the overlay is closed
+                self.assertEqual(m.call_args_list[0].args, ("session", "type", f"Address my code review notes in {review}", "--target", "S",
+                                                            *(["--pane", pane] if pane else [])))
+                self.assertNotIn("\n", m.call_args_list[0].args[2])
+            self.assertIn("## a.txt:1 ( )\n> one\nfix\n", review.read_text())
+            self.assertFalse(self.server.draft.exists())
+            review.unlink()
 
     def test_close_closes_only_its_own_page(self) -> None:
         for tree, want in (('{"htmlOverlays":[{"id":"PAGE-1"}]}', 1), ('{"htmlOverlays":[{"id":"OTHER"}]}', 0)):
@@ -288,7 +415,7 @@ class TestLifecycle(RepoCase):
 
     def start(self, folder: Path) -> subprocess.Popen:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("AGTERM", "AGT_", "WEBREV_"))}
-        env.update(AGTERMCTL=str(self.bin / "agtermctl"), AGT_SESSION_ID="S", AGT_SESSION_PWD=str(folder), AGT_SOCKET="/tmp/a b.sock",
+        env.update(AGTERMCTL=str(self.bin / "agtermctl"), AGT_SESSION_ID="S", AGT_SESSION_PWD=str(folder), AGT_PANE="scratch", AGT_SOCKET="/tmp/a b.sock",
                    TMPDIR=str(self.tmp))
         run = f"import sys; sys.path.insert(0, sys.argv[1]); import explorer; explorer.POLL_SECONDS = {POLL}; sys.exit(explorer.main())"
         proc = subprocess.Popen([sys.executable, "-c", run, str(SCRIPTS)], env=env, cwd="/", stderr=subprocess.DEVNULL)

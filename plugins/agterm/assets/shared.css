@@ -131,3 +131,17 @@ pre.code .hljs-strong { font-weight: 700; }
 .toc-item .ln { flex: none; width: 3em; text-align: right; font: 12px var(--mono); color: var(--faint); }
 .toc-item .t { overflow: hidden; text-overflow: ellipsis; }
 .toc-item.l1 .t, .toc-item.l2 .t { font-weight: 600; }
+
+pre.code .note, pre.code .editor { margin: 4px 12px; white-space: normal; }
+pre.code .note .text { white-space: pre-wrap; }
+.note { margin: 4px 0 12px; padding: 6px 12px 8px; border-radius: 4px; background: color-mix(in srgb, var(--warn) 11%, var(--page)); cursor: pointer; }
+.note:hover { background: color-mix(in srgb, var(--warn) 16%, var(--page)); }
+.note .text { white-space: pre-wrap; }
+.editor { margin: 4px 0 12px; padding: 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--accent); cursor: auto; }
+.editor textarea {
+  display: block; width: 100%; min-height: 5.6em; max-height: 50vh; resize: none; padding: 8px 10px; outline: none;
+  color: var(--fg); background: var(--page); border: 1px solid var(--rule); border-radius: 3px;
+}
+.editor .row { display: flex; gap: 6px; margin-top: 10px; align-items: center; }
+.editor .row .hint { color: var(--muted); font-size: 12px; margin-left: auto; }
+tr.slot > td { border: 0 !important; padding: 0 !important; }

@@ -13,17 +13,19 @@ header .path, header button, header #branch { font-size: 13px; }
 header #branch { color: var(--muted); white-space: nowrap; }
 header button.on { background: color-mix(in srgb, var(--accent) 30%, var(--bar)); }
 #side, #main { overflow: auto; outline: none; position: relative; }
+#main { container-type: inline-size; }
 #side { border-right: 1px solid var(--hairline); padding: 6px 0; font-size: 14px; line-height: 24px; user-select: none; -webkit-user-select: none; }
-.row { display: flex; gap: 6px; padding: 0 10px; cursor: pointer; white-space: pre; }
-.row:hover { background: var(--hover); }
-.row .tw { flex: none; width: 1ch; color: var(--muted); }
-.row .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; }
-.row .mk { flex: none; font-weight: 700; color: var(--warn); }
-.row .mk.A, .row .mk.q { color: var(--done); }
-.row .mk.D, .row .mk.U { color: var(--bad); }
-.row.ign { color: var(--faint); }
-.row.shown .nm { color: var(--h1); }
-.row.sel { background: color-mix(in srgb, var(--fg) 7%, transparent); }
+#side .row { display: flex; gap: 6px; padding: 0 10px; cursor: pointer; white-space: pre; }
+#side .row:hover { background: var(--hover); }
+#side .row .tw { flex: none; width: 1ch; color: var(--muted); }
+#side .row .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+#side .row .mk { flex: none; font-weight: 700; color: var(--warn); }
+#side .row .mk.A, #side .row .mk.q { color: var(--done); }
+#side .row .mk.D, #side .row .mk.U { color: var(--bad); }
+#side .row .nt { flex: none; color: var(--warn); }
+#side .row.ign { color: var(--faint); }
+#side .row.shown .nm { color: var(--h1); }
+#side .row.sel { background: color-mix(in srgb, var(--fg) 7%, transparent); }
 #side.focus .row.sel { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .head { padding: 6px 10px 0; color: var(--muted); font-size: 13px; }
 footer { display: flex; gap: 14px; align-items: center; padding: 0 12px; overflow: hidden; white-space: nowrap;
@@ -64,6 +66,13 @@ html:not([data-style="terminal"]) #doc { font-size: 17px; }
 #main .diff .del.cur { background: color-mix(in srgb, var(--bad) 26%, transparent); }
 .diff .hh, .diff .eof { padding: 2px 16px 2px calc(var(--rail) + 14px); color: var(--muted); }
 .diff .hh { margin: 8px 0 2px; background: var(--tint); }
+/* a note stays in view and as wide as the pane, also when unwrapped code makes its block wider */
+#doc.flat :is(.note, .editor) { position: sticky; left: calc(var(--rail) + 14px); width: calc(100cqw - var(--rail) - 30px); margin: 4px 0 4px calc(var(--rail) + 14px); }
+#doc :is(.note, .editor) { font-size: 15px; font-weight: 400; color: var(--fg); }
+/* under a table row a note is as wide as the page, and the empty box around it keeps the columns as they are */
+tr.slot .free { width: 0; }
+#doc tr.slot :is(.note, .editor) { width: calc(100cqw - var(--rail) - 48px); }
+.note .at { color: var(--bad); font-size: 13px; }
 .what { padding: 0 16px 8px; color: var(--muted); font-size: 14px; }
 .msg { padding: 32px; color: var(--muted); }
 .toc-panel { width: min(760px, 90vw); font-size: 16px; }
@@ -78,14 +87,17 @@ html:not([data-style="terminal"]) #doc { font-size: 17px; }
   <span id="branch"></span>
   <button type="button" id="files-tab">Files</button>
   <button type="button" id="changes-tab">Changes <span class="n">0</span></button>
+  <button type="button" id="notes-btn" disabled>Notes <span class="n">0</span></button>
+  <button type="button" id="submit-btn" class="primary" disabled>Submit<span class="key">⌘↵</span></button>
   <button type="button" id="close-btn" title="close">✕</button>
 </header>
 <div id="side"></div>
 <div id="main"><div id="sheet"><div id="doc"></div></div></div>
 <footer>
-  <span><b>tab</b> pane</span><span><b>/</b> find file</span>
-  <span><b>c</b> changes</span><span><b>d</b> diff</span><span><b>s</b> source</span><span><b>i</b> ignored</span>
-  <span><b>w</b> wrap</span><span><b>r</b> refresh</span><span><b>q</b> close</span>
+  <span><b>tab</b> pane</span><span><b>⇧↑↓</b> scroll file</span><span><b>/</b> find file</span>
+  <span><b>c</b> changes</span><span><b>d</b> diff</span><span><b>s</b> source</span><span><b>a</b> note</span><span><b>f</b> file note</span>
+  <span><b>n p</b> next, previous note</span><span><b>m</b> notes</span>
+  <span><b>i</b> ignored</span><span><b>w</b> wrap</span><span><b>r</b> refresh</span><span><b>q</b> close</span>
 </footer>
 <div id="toc" hidden><div class="toc-panel"><input class="toc-q" type="text" placeholder="find file" autocomplete="off" spellcheck="false"><div class="toc-list"></div></div></div>
 <script type="application/json" id="page-data">__WEBREV_DATA__</script>
@@ -122,6 +134,8 @@ html:not([data-style="terminal"]) #doc { font-size: 17px; }
   let pane = 'side';
   let view = null;                   // what the main pane shows: {path, group?, old?, source?, line?}
   let shown = '';                    // the reply on screen, so an unchanged file is not drawn again
+  let texts = {old: new Map(), new: new Map()};  // the text of each line on screen, by side and line number
+  let drawn = null;                  // the view the blocks belong to, which lags behind view while a file loads
   let blocks = [];
   let cur = -1;
 
@@ -132,6 +146,40 @@ html:not([data-style="terminal"]) #doc { font-size: 17px; }
     if (!res.ok) return {message: JSON.parse(text).error, text: undefined};
     return JSON.parse(text);
   };
+
+  // a plain-text body, because a JSON one from a local file needs a preflight request that the server does not answer
+  const send = async (name, data) => {
+    const res = await fetch(server + name, {method: 'POST', body: JSON.stringify(data)});
+    const reply = await res.json();
+    if (!res.ok) throw new Error(reply.error);
+    return reply;
+  };
+
+  // notes: the server keeps the draft, so closing the page loses nothing
+  let notes = [];
+  let editing = null;                // {note, el, ta}: the open editor; its note joins notes once it is saved
+  let ready = false;                 // the draft is loaded, so saving cannot wipe it
+  let done = false;                  // submitted
+  let here = null;                   // the note n and p went to last
+  const draft = () => {
+    const text = editing ? editing.ta.value : '';
+    return {notes, editing: editing && text !== editing.note.text ? {...editing.note, text} : null};
+  };
+  let saving = null;
+  let unsaved = false;
+  const save = () => {
+    if (!ready || done) return Promise.resolve();
+    unsaved = true;
+    // one request at a time, or an older draft could land last
+    saving = saving || (async () => {
+      try {
+        while (unsaved) { unsaved = false; await send('notes', draft()); }
+      } catch (e) { showError(e); } finally { saving = null; }
+    })();
+    return saving;
+  };
+  const versionsOf = (group) => (group === 'staged' ? ['staged', 'old-staged'] : group === 'unstaged' ? ['disk', 'old-unstaged'] : ['disk']);
+  const isIn = (n, v) => !!v && n.open === v.path && (n.first === 0 || versionsOf(v.group).includes(n.version));
 
   // sidebar
   const dirOf = (path) => path.slice(0, path.lastIndexOf('/') + 1);
@@ -193,10 +241,12 @@ html:not([data-style="terminal"]) #doc { font-size: 17px; }
   const isShown = (r) => !!view && !r.dir && r.path === view.path && (tab === 'files' || !view.group || r.group === view.group);
   const rowHTML = (r, i) => {
     const head = r.first ? '<div class="head">' + r.group[0].toUpperCase() + r.group.slice(1) + ' ' + repo[r.group].length + '</div>' : '';
+    const count = r.dir ? 0 : notes.filter((n) => (r.group ? isIn(n, r) : n.open === r.path)).length;
+    const noted = count ? '<span class="nt">✎' + count + '</span>' : '';
     const mark = r.mark ? '<span class="mk ' + (r.mark === '?' ? 'q' : r.mark) + '">' + esc(r.mark) + '</span>' : '';
     return head + '<div class="row' + (r.ign ? ' ign' : '') + (isShown(r) ? ' shown' : '') + '" data-i="' + i + '" title="' + esc((r.old ? r.old + ' → ' : '') + r.path) +
       '" style="padding-left:' + (10 + r.depth * 14) + 'px">' + (tab === 'files' ? '<span class="tw">' + (r.dir ? (r.open ? '▾' : '▸') : '') + '</span>' : '') +
-      '<span class="nm">' + esc(r.name) + '</span>' + mark + '</div>';
+      '<span class="nm">' + esc(r.name) + '</span>' + noted + mark + '</div>';
   };
   const keyOf = (r) => (r ? (r.group || '') + ':' + r.path : '');
   const select = (i, scroll = true) => {
@@ -273,6 +323,7 @@ html:not([data-style="terminal"]) #doc { font-size: 17px; }
   const setCur = (i, block = 'nearest') => {
     if (blocks[cur]) blocks[cur].classList.remove('cur');
     cur = Math.max(0, Math.min(i, blocks.length - 1));
+    here = null;
     if (!blocks[cur]) return;
     blocks[cur].classList.add('cur');
     if (block) blocks[cur].scrollIntoView({block});
@@ -292,8 +343,67 @@ html:not([data-style="terminal"]) #doc { font-size: 17px; }
     if (!reply.hunks) for (const b of blocks) { b.dataset.file = view.path; b.dataset.side = 'new'; }
     cur = -1;
   };
+  const readTexts = (reply) => {
+    texts = {old: new Map(), new: new Map()};
+    if (reply.text !== undefined) reply.text.split('\n').forEach((t, i) => texts.new.set(i + 1, t));
+    for (const h of reply.hunks || []) {
+      for (const [sign, oldLine, newLine, text] of h.rows) {
+        if (oldLine) texts.old.set(oldLine, text);
+        if (newLine) texts.new.set(newLine, text);
+      }
+    }
+  };
+  // a table row takes a note only as a row of its own
+  const placeAfter = (el, node) => {
+    let host = node;
+    if (el.tagName === 'TR') {
+      host = document.createElement('tr');
+      host.className = 'slot';
+      const td = document.createElement('td');
+      td.colSpan = el.children.length;
+      const free = document.createElement('div');
+      free.className = 'free';
+      free.append(node);
+      td.append(free);
+      host.append(td);
+    }
+    // notes on one block keep their order
+    while (el.nextElementSibling && el.nextElementSibling.matches('.note, .editor, tr.slot')) el = el.nextElementSibling;
+    el.after(host);
+  };
+  const firstOf = (b) => Number(b.dataset.ls);
+  const lastOf = (b) => Number(b.dataset.le);
+  // the block a note goes under; a diff shows only some lines, while in a file a note always finds a place
+  const blockOf = (n) => {
+    const own = blocks.filter((b) => b.dataset.side === (n.version.startsWith('old-') ? 'old' : 'new'));
+    return own.find((b) => firstOf(b) === n.first && lastOf(b) === n.last) || own.filter((b) => firstOf(b) <= n.last && lastOf(b) >= n.first).pop() ||
+      (view.group ? null : own.find((b) => firstOf(b) > n.last) || own[own.length - 1]);
+  };
+  const noteEl = (n) => {
+    const el = document.createElement('div');
+    el.className = 'note';
+    el.dataset.note = n.id;
+    el.innerHTML = (n.stale ? '<div class="at">outdated, the line is gone: ' + esc(n.quote) + '</div>' : '') + '<span class="text">' + esc(n.text) + '</span>';
+    return el;
+  };
+  const placeNotes = () => {
+    // moving the open editor to a new place must not lose the keyboard or the caret
+    const ta = editing && editing.el.contains(document.activeElement) ? editing.ta : null;
+    const caret = ta && [ta.selectionStart, ta.selectionEnd];
+    for (const el of doc.querySelectorAll('.note, .editor, tr.slot')) el.remove();
+    const own = editing && editing.note;
+    const all = own && !notes.includes(own) ? [...notes, own] : notes;
+    for (const n of all.filter((x) => x === own || isIn(x, view)).sort((x, y) => x.first - y.first || x.last - y.last)) {
+      const block = n.first && isIn(n, view) ? blockOf(n) : null;
+      // the text being typed stays in sight even when its line left the diff
+      if (block) placeAfter(block, n === own ? editing.el : noteEl(n));
+      else if (n === own || n.first === 0) doc.prepend(n === own ? editing.el : noteEl(n));
+    }
+    if (ta) { ta.focus({preventScroll: true}); ta.setSelectionRange(...caret); }
+  };
   const load = (v) => (v.group ? ask('diff', {path: v.path, old: v.old || '', group: v.group}) : ask('file', {path: v.path}));
   const show = async (next) => {
+    if (editing && !isIn(editing.note, next)) commit();
     view = next;
     const reply = await load(next);
     // a slower answer must not replace a file opened after it
@@ -303,12 +413,16 @@ html:not([data-style="terminal"]) #doc { font-size: 17px; }
     $('path').querySelector('.dir').textContent = repo.root + '/' + dirOf(next.path);
     $('path').querySelector('.base').textContent = baseOf(next.path) + (next.group ? ' (' + next.group + ')' : '');
     draw(reply);
+    drawn = view;
+    readTexts(reply);
+    placeNotes();
     main.scrollTo(0, 0);
     if (next.line) goLine(next.line); else setCur(0, '');
     for (const el of side.querySelectorAll('.row')) el.classList.toggle('shown', isShown(rows[el.dataset.i]));
     // d changes what is shown without a move in the sidebar, so the selection follows it
     const at = tab === 'changes' && next.group ? rows.findIndex(isShown) : -1;
     if (at >= 0) select(at);
+    fitEditor();
   };
   const open = (next) => show(next).catch(showError);
   const openRow = (r) => {
@@ -334,6 +448,150 @@ html:not([data-style="terminal"]) #doc { font-size: 17px; }
     open(stops[(stops.findIndex((s) => s.group === view.group) + 1) % stops.length]);
   };
 
+  const notesChanged = () => {
+    $('notes-btn').querySelector('.n').textContent = notes.length;
+    $('notes-btn').disabled = $('submit-btn').disabled = notes.length === 0;
+    const y = side.scrollTop;
+    drawSide();
+    side.scrollTop = y;
+    save();
+  };
+  // the server finds where the noted lines are now, because the agent may edit the files while the page is open
+  const settleNotes = async () => {
+    const all = editing && !notes.includes(editing.note) ? [...notes, editing.note] : [...notes];
+    if (!all.length) return;
+    const before = JSON.stringify(all);
+    const now = new Map((await send('settle', {notes: all})).notes.map((n) => [n.id, n]));
+    for (const n of all) {
+      const {first, last, before: b, after, stale} = now.get(n.id);
+      Object.assign(n, {first, last, before: b, after, stale});
+    }
+    if (JSON.stringify(all) !== before) save();
+  };
+  const fitEditor = () => {
+    if (!editing) return;
+    // scrollHeight leaves out the borders
+    editing.ta.style.height = 'auto';
+    editing.ta.style.height = editing.ta.scrollHeight + 2 + 'px';
+  };
+  const endEditor = () => { editing = null; placeNotes(); notesChanged(); };
+  const commit = () => {
+    const {note, ta} = editing;
+    note.text = ta.value.trimEnd();
+    if (!note.text.trim()) notes = notes.filter((n) => n !== note);
+    else if (!notes.includes(note)) notes.push(note);
+    endEditor();
+  };
+  const openEditor = (note, text = note.text) => {
+    if (editing) { editing.ta.focus(); return; }
+    disarm();
+    const el = document.createElement('div');
+    el.className = 'editor';
+    el.innerHTML = '<textarea></textarea><div class="row"><button type="button" class="primary" data-act="save">Save</button>' +
+      '<button type="button" data-act="cancel">Cancel</button>' + (notes.includes(note) ? '<button type="button" class="danger" data-act="delete">Delete</button>' : '') +
+      '<span class="hint">⌘↵ save · esc cancel</span></div>';
+    const ta = el.querySelector('textarea');
+    ta.placeholder = note.first ? 'note for this line' : 'note for this file';
+    ta.value = text;
+    editing = {note, el, ta};
+    el.addEventListener('click', (ev) => {
+      const act = ev.target.dataset.act;
+      if (act === 'save') commit();
+      if (act === 'cancel') endEditor();
+      if (act === 'delete') { ta.value = ''; commit(); }
+    });
+    // the page's own keys must not see what is typed here
+    el.addEventListener('keydown', (ev) => {
+      ev.stopPropagation();
+      if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); commit(); }
+      if (ev.key === 'Escape') { ev.preventDefault(); endEditor(); }
+    });
+    ta.addEventListener('input', () => { fitEditor(); save(); });
+    placeNotes();
+    fitEditor();
+    ta.focus({preventScroll: true});
+    el.scrollIntoView({block: 'nearest'});
+  };
+  const newNote = (b) => {
+    // agterm shows the page at about:, where crypto.randomUUID does not exist
+    const id = Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(36)).join('-');
+    const base = {id, path: view.path, open: view.path, version: 'disk', sign: ' ', first: 0, last: 0,
+      text: '', quote: '', before: null, after: null, stale: false};
+    if (!b) return base;
+    const removed = b.dataset.side === 'old';
+    const lines = texts[b.dataset.side];
+    const first = firstOf(b);
+    const last = lastOf(b);
+    return {...base, path: b.dataset.file, version: removed ? 'old-' + view.group : view.group === 'staged' ? 'staged' : 'disk',
+      sign: removed ? '-' : b.classList.contains('add') ? '+' : ' ', first, last,
+      quote: Array.from({length: last - first + 1}, (_, i) => lines.get(first + i) || '').join('\n'),
+      before: lines.get(first - 1) ?? null, after: lines.get(last + 1) ?? null};
+  };
+  const canNote = () => {
+    if (!view) showError('open a file first');
+    else if (!ready) showError('the saved notes are not loaded, press r');
+    return !!view && drawn === view && ready;
+  };
+  const noteLine = () => {
+    if (pane !== 'main') { showError('press tab to go to the file, then pick a line'); return; }
+    if (!canNote() || !blocks[cur]) return;
+    openEditor(notes.find((n) => n.first && isIn(n, view) && blockOf(n) === blocks[cur]) || newNote(blocks[cur]));
+  };
+  const noteFile = () => {
+    if (!canNote()) return;
+    openEditor(notes.find((n) => n.first === 0 && n.open === view.path) || newNote(null));
+  };
+
+  const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  const inOrder = () => [...notes].sort((a, b) => cmp(a.open, b.open) || a.first - b.first || cmp(a.version, b.version));
+  const goNote = async (n) => {
+    setPane('main');
+    const find = () => doc.querySelector('[data-note="' + n.id + '"]');
+    if (!find()) {
+      const group = n.version === 'disk' ? '' : n.version.replace('old-', '');
+      const e = group && repo[group].find((x) => x.path === n.open);
+      await show(e ? {path: n.open, old: e.old, group} : {path: n.open, line: n.first});
+    }
+    const block = n.first && isIn(n, view) ? blockOf(n) : null;
+    if (block || n.first === 0) setCur(block ? blocks.indexOf(block) : 0, 'center');
+    const el = find();
+    if (el) el.scrollIntoView({block: 'nearest'}); else showError('the noted line is not in this view any more');
+    here = n;
+  };
+  const stepNote = (dir) => {
+    const all = inOrder();
+    if (!all.length) { showError('no notes yet'); return; }
+    let at = all.indexOf(here);
+    if (at < 0 && !view) at = dir > 0 ? -1 : 0;
+    else if (at < 0) {
+      const line = blocks[cur] ? firstOf(blocks[cur]) : 0;
+      const side = (n) => cmp(n.open, view.path) || n.first - line;
+      at = dir > 0 ? all.findIndex((n) => side(n) > 0) - 1 : all.filter((n) => side(n) < 0).length;
+      if (dir > 0 && at === -2) at = all.length - 1;
+    }
+    goNote(all[(at + dir + all.length) % all.length]).catch(showError);
+  };
+
+  // with ⌘↵ also saving a note, a submit from the keyboard needs a second press
+  const submitBtn = $('submit-btn');
+  const submitLabel = submitBtn.innerHTML;
+  let armed = null;
+  const disarm = () => { clearTimeout(armed); armed = null; submitBtn.innerHTML = submitLabel; };
+  const submit = async () => {
+    disarm();
+    if (done) return;
+    if (editing) commit();
+    if (!notes.length) { showError('no notes to submit'); return; }
+    await save();
+    done = true;
+    try { await send('submit', {notes}); } catch (e) { done = false; showError(e); }
+  };
+  const keySubmit = () => {
+    if (armed || !notes.length) { submit(); return; }
+    submitBtn.textContent = 'Press ⌘↵ again';
+    armed = setTimeout(disarm, 3000);
+  };
+
   // a refresh keeps the open file, the scroll position and the unfolded folders
   const refresh = async () => {
     const data = await ask('tree');
@@ -344,6 +602,7 @@ html:not([data-style="terminal"]) #doc { font-size: 17px; }
     listed.clear();
     if (ignored) await listFolders();
     document.title = repo.root;
+    await settleNotes();
     $('branch').textContent = repo.branch;
     $('changes-tab').querySelector('.n').textContent = repo.staged.length + repo.unstaged.length + repo.untracked.length;
     const y = side.scrollTop;
@@ -352,12 +611,16 @@ html:not([data-style="terminal"]) #doc { font-size: 17px; }
     const now = view;
     if (!now) return;
     const reply = await load(now);
-    if (view !== now || JSON.stringify(reply) === shown) return;
-    shown = JSON.stringify(reply);
+    if (view !== now) return;
     const at = main.scrollTop;
-    const line = cur;
-    draw(reply);
-    setCur(line, '');
+    if (JSON.stringify(reply) !== shown) {
+      shown = JSON.stringify(reply);
+      const line = cur;
+      draw(reply);
+      readTexts(reply);
+      setCur(line, '');
+    }
+    placeNotes();
     main.scrollTop = at;
   };
   let refreshing = null;
@@ -373,15 +636,18 @@ html:not([data-style="terminal"]) #doc { font-size: 17px; }
   };
   const close = () => {
     // the web view may refuse to close itself, and then the server closes the overlay
-    setTimeout(() => fetch(server + 'close', {method: 'POST'}).catch(showError), 200);
-    window.close();
+    (saving || Promise.resolve()).then(() => {
+      setTimeout(() => fetch(server + 'close', {method: 'POST'}).catch(showError), 200);
+      window.close();
+    });
   };
 
-  // file finder
+  // finds a file, or a note
   const finder = $('toc');
   const query = finder.querySelector('.toc-q');
   const list = finder.querySelector('.toc-list');
   let found = [];
+  let finding = 'files';
   let pick = 0;
   const setPick = (i) => {
     pick = Math.max(0, Math.min(i, found.length - 1));
@@ -390,7 +656,10 @@ html:not([data-style="terminal"]) #doc { font-size: 17px; }
   };
   const find = () => {
     const q = query.value.trim();
-    if (!q) found = repo.files.slice(0, FOUND_LIMIT).map((path) => ({path, pos: []}));
+    if (finding === 'notes') {
+      const all = inOrder().map((note) => ({path: note.open + (note.first ? ':' + note.first : '') + (note.stale ? ' (outdated)' : '') + '  ' + note.text.split('\n')[0], pos: [], note}));
+      found = q ? all.map((f) => ({f, m: fuzzy(q, f.path)})).filter((x) => x.m).sort((a, b) => b.m.score - a.m.score).map((x) => ({...x.f, pos: x.m.pos})) : all;
+    } else if (!q) found = repo.files.slice(0, FOUND_LIMIT).map((path) => ({path, pos: []}));
     else {
       const hits = [];
       for (const path of repo.files) {
@@ -409,9 +678,20 @@ html:not([data-style="terminal"]) #doc { font-size: 17px; }
     }).join('') || '<div class="toc-empty">No matches</div>';
     setPick(0);
   };
-  const openFinder = () => { finder.hidden = false; query.value = ''; find(); query.focus(); };
+  const openFinder = (what) => {
+    // the open editor keeps the keyboard, so the list must not open over it
+    if (editing) commit();
+    disarm();
+    finding = what;
+    query.placeholder = what === 'notes' ? 'find note' : 'find file';
+    finder.hidden = false;
+    query.value = '';
+    find();
+    query.focus();
+  };
+  const openNotes = () => { if (notes.length) openFinder('notes'); else showError('no notes yet'); };
   const closeFinder = () => { finder.hidden = true; query.blur(); };
-  const takePick = () => { const f = found[pick]; closeFinder(); if (f) { setPane('main'); openFile(f.path); } };
+  const takePick = () => { const f = found[pick]; closeFinder(); if (f && f.note) goNote(f.note).catch(showError); else if (f) { setPane('main'); openFile(f.path); } };
   query.addEventListener('input', find);
   finder.addEventListener('click', (ev) => {
     const item = ev.target.closest('.toc-item');
@@ -450,14 +730,25 @@ html:not([data-style="terminal"]) #doc { font-size: 17px; }
     setCur(last ? blocks.length - 1 : 0);
     main.scrollTop = last ? main.scrollHeight : 0;
   };
+  // the current line follows once it is out of sight, or the next arrow would jump back to it
+  const scrollMain = (by) => {
+    const y = main.scrollTop;
+    main.scrollTop += by;
+    const box = main.getBoundingClientRect();
+    const inView = (el) => { const r = el.getBoundingClientRect(); return r.top >= box.top && r.top < box.bottom; };
+    if (blocks[cur] && !inView(blocks[cur])) {
+      const at = blocks.findIndex(inView);
+      if (at >= 0) setCur(at, '');
+    }
+    return main.scrollTop !== y;
+  };
+  const pageMain = (dir) => scrollMain(dir * main.clientHeight * 0.9);
   const pageBy = (dir) => {
     if (pane === 'side') { select(sel + dir * Math.floor(side.clientHeight / 24)); return; }
-    const y = main.scrollTop;
-    main.scrollTop += dir * main.clientHeight * 0.9;
-    if (main.scrollTop === y) { ends(dir > 0); return; }
-    const edge = main.getBoundingClientRect().top;
-    setCur(blocks.findIndex((b) => b.getBoundingClientRect().top >= edge), '');
+    if (!pageMain(dir)) ends(dir > 0);
   };
+  // with shift these keys scroll the file and leave the focus in the sidebar
+  const SCROLL = {ArrowDown: () => scrollMain(72), ArrowUp: () => scrollMain(-72), PageDown: () => pageMain(1), PageUp: () => pageMain(-1)};
   const toggleIgnored = async () => {
     ignored = !ignored;
     if (ignored) await listFolders();
@@ -468,18 +759,34 @@ html:not([data-style="terminal"]) #doc { font-size: 17px; }
     open({path: view.path, source: !view.source, line: blocks[cur] ? Number(blocks[cur].dataset.ls) : 0});
   };
   const KEYS = {
-    ArrowDown: () => move(1), ArrowUp: () => move(-1), ArrowLeft: left, ArrowRight: right, Enter: () => { if (pane === 'side') openRow(rows[sel]); },
-    Tab: () => setPane(pane === 'side' ? 'main' : 'side'), '/': openFinder, c: () => setTab(tab === 'files' ? 'changes' : 'files'),
+    ArrowDown: () => move(1), ArrowUp: () => move(-1), ArrowLeft: left, ArrowRight: right, Enter: () => { if (pane === 'side') openRow(rows[sel]); else noteLine(); },
+    Tab: () => setPane(pane === 'side' ? 'main' : 'side'), '/': () => openFinder('files'), c: () => setTab(tab === 'files' ? 'changes' : 'files'),
     d: nextDiff, s: toggleSource, i: () => toggleIgnored().catch(showError), w: () => document.body.classList.toggle('nowrap'),
-    r: refreshNow, q: close, g: () => ends(false), Home: () => ends(false), G: () => ends(true), End: () => ends(true),
+    a: noteLine, f: noteFile, n: () => stepNote(1), p: () => stepNote(-1), m: openNotes,
+    r: () => (ready ? refreshNow() : start()), q: close, g: () => ends(false), Home: () => ends(false), G: () => ends(true), End: () => ends(true),
     PageDown: () => pageBy(1), PageUp: () => pageBy(-1),
   };
   document.addEventListener('keydown', (ev) => {
     if (!finder.hidden) { finderKeys(ev); return; }
-    if (ev.metaKey || ev.ctrlKey || ev.altKey || !Object.hasOwn(KEYS, ev.key)) return;
+    const chord = ev.metaKey || ev.ctrlKey;
+    // a click outside the editor takes its focus, and the next key brings it back; copying stays with the selection
+    if (editing) {
+      if (ev.key === 'Escape') { ev.preventDefault(); endEditor(); }
+      else if (chord && ev.key === 'Enter') { ev.preventDefault(); if (!ev.repeat) commit(); }
+      else if (!['Meta', 'Control', 'Shift', 'Alt'].includes(ev.key) && (!chord || ev.key === 'v')) editing.ta.focus();
+      return;
+    }
+    if (chord && ev.key === 'Enter') {
+      ev.preventDefault();
+      // a held key repeats, which would confirm by itself
+      if (!ev.repeat) { showError(''); keySubmit(); }
+      return;
+    }
+    if (chord || ev.altKey || !Object.hasOwn(KEYS, ev.key)) return;
     ev.preventDefault();
+    disarm();
     showError('');
-    KEYS[ev.key]();
+    (ev.shiftKey && pane === 'side' && SCROLL[ev.key] || KEYS[ev.key])();
   });
 
   side.addEventListener('mousedown', () => setPane('side'));
@@ -491,6 +798,19 @@ html:not([data-style="terminal"]) #doc { font-size: 17px; }
     openRow(rows[sel]);
   });
   main.addEventListener('click', (ev) => {
+    if (ev.target.closest('.editor')) return;
+    const noted = ev.target.closest('.note');
+    if (noted) {
+      if (!String(window.getSelection())) openEditor(notes.find((n) => n.id === noted.dataset.note));
+      return;
+    }
+    // the line numbers are drawn by the rows, so a click on one is told by its place
+    const rail = $('sheet').getBoundingClientRect().left + parseFloat(getComputedStyle($('sheet')).getPropertyValue('--rail'));
+    if (ev.clientX < rail) {
+      const at = blocks.findIndex((b) => { const r = b.getBoundingClientRect(); return ev.clientY >= r.top && ev.clientY < r.bottom; });
+      if (at >= 0 && !editing) { setCur(at, ''); noteLine(); }
+      return;
+    }
     const link = ev.target.closest('a[href]');
     if (!link) {
       const b = ev.target.closest('[data-ls]');
@@ -511,17 +831,36 @@ html:not([data-style="terminal"]) #doc { font-size: 17px; }
   });
   $('files-tab').addEventListener('click', () => setTab('files'));
   $('changes-tab').addEventListener('click', () => setTab('changes'));
+  $('notes-btn').addEventListener('click', openNotes);
+  submitBtn.addEventListener('click', submit);
   $('close-btn').addEventListener('click', close);
   window.addEventListener('focus', refreshNow);
 
-  // #file=<path>&line=<n> opens the page at that line
-  const start = new URLSearchParams(location.hash.slice(1));
-  setPane('side');
-  refreshNow().then(() => {
+  // #file=<path>&line=<n> opens the page at that line; a note left half-written opens first
+  const hash = new URLSearchParams(location.hash.slice(1));
+  const start = async () => {
+    await refreshNow();
     setTab('files');
-    if (start.get('file')) openFile(start.get('file'), Number(start.get('line')) || 0);
-    else doc.innerHTML = '<div class="msg">Pick a file on the left, or press / to find one.</div>';
-  });
+    if (hash.get('file')) openFile(hash.get('file'), Number(hash.get('line')) || 0);
+    else if (!view) doc.innerHTML = '<div class="msg">Pick a file on the left, or press / to find one.</div>';
+    try {
+      const saved = await ask('notes');
+      if (!saved.notes) throw new Error(saved.message);
+      notes = saved.notes;
+      ready = true;
+      notesChanged();
+      if (!saved.editing) { placeNotes(); return; }
+      const half = saved.editing;
+      const note = notes.find((n) => n.id === half.id) || {...half, text: ''};
+      unfoldTo(note.open);
+      await goNote(note);
+      drawSide(':' + note.open, true);
+      showError('');
+      openEditor(note, half.text);
+    } catch (e) { showError(e); }
+  };
+  setPane('side');
+  start();
 })();
 </script>
 </body>
