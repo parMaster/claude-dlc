@@ -1567,12 +1567,6 @@ assert_contains "blocks sed with combined -Ei flags" '"permissionDecision": "den
 result=$(run_hook "$BLOCK_INLINE_EDIT_SCRIPT" "gofmt -l . && sed --in-place 's/a/b/' x")
 assert_contains "blocks sed --in-place chained after &&" '"permissionDecision": "deny"' "$result"
 
-result=$(run_hook "$BLOCK_INLINE_EDIT_SCRIPT" "perl -pi -e 's/foo/bar/' main.go")
-assert_contains "blocks perl -pi on a code file" '"permissionDecision": "deny"' "$result"
-
-result=$(run_hook "$BLOCK_INLINE_EDIT_SCRIPT" "perl -pi -e 's/- \[ \]/- [x]/ if /^### Task 2:/.../^### Task/' docs/plans/2026-09-25-x.md")
-assert_eq "allows perl -pi checkbox ticking on a plan" "" "$result"
-
 result=$(run_hook "$BLOCK_INLINE_EDIT_SCRIPT" "python3 -c 'import json,sys; print(json.load(sys.stdin)[\"a\"])' < f.json")
 assert_eq "allows python -c that only reads" "" "$result"
 
@@ -1587,11 +1581,46 @@ assert_eq "allows python -m run with flags" "" "$result"
 result=$(run_hook "$BLOCK_INLINE_EDIT_SCRIPT" "sed -n '1,20p' main.go")
 assert_eq "allows sed without -i" "" "$result"
 
-result=$(run_hook "$BLOCK_INLINE_EDIT_SCRIPT" "perl -ne 'print if /x/' f")
-assert_eq "allows perl without -i" "" "$result"
-
 result=$(run_hook "$BLOCK_INLINE_EDIT_SCRIPT" "go test ./... | grep -v '^{'")
 assert_eq "allows unrelated commands" "" "$result"
+
+while IFS= read -r cmd; do
+  assert_contains "blocks: $cmd" '"permissionDecision": "deny"' "$(run_hook "$BLOCK_INLINE_EDIT_SCRIPT" "$cmd")"
+done <<'CASES'
+perl -v
+perl -0pi -e 's/(  fnkeys  .*?\n)/$1  fnmedia\n/; s/cmd == "fnkeys" \|\| layered\)\)/x/' main.go
+perl -0pi -e 's/doesn\x27t offer\n/`fnmedia` | 1 \/ 2 |/' README.md
+perl -ne 'print if /x/' f
+perl -pi -e 's/- \[ \]/- [x]/' docs/plans/2026-09-25-x.md
+/usr/bin/perl -e 1
+perl5.34 -e 1
+cat f | perl -pe 's/a/b/'
+cd x && perl -e 1
+ls; perl -e 1
+echo $(perl -e 'print 1')
+LC_ALL=C perl -e 1
+env FOO=1 perl -e 1
+/usr/bin/env perl x
+xargs -0 -n 1 perl -pi -e 's/a/b/'
+for f in *; do perl -e 1 $f; done
+find . -name '*.go' -exec perl -pi -e 's/a/b/' {} +
+bash -c 'perl -e 1'
+CASES
+
+assert_contains "blocks perl on a later line" '"permissionDecision": "deny"' "$(run_hook "$BLOCK_INLINE_EDIT_SCRIPT" $'ls\nperl -e 1')"
+
+while IFS= read -r cmd; do
+  assert_eq "allows: $cmd" "" "$(run_hook "$BLOCK_INLINE_EDIT_SCRIPT" "$cmd")"
+done <<'CASES'
+grep -rn perl .
+grep -E "sed|perl " f
+grep -E 'a; perl|b' f
+rg -l foo | xargs grep perl
+which perl
+command -v perl
+ls /usr/lib/perl5
+git commit -m "feat: block perl; perl -i too"
+CASES
 
 # ---------------------------------------------------------------------------
 # strict-bash/block-escaped-space.sh
@@ -1749,6 +1778,7 @@ result=$(echo '{"hook_event_name":"SessionStart","source":"startup"}' | CLAUDE_E
 assert_contains "reminds Claude to run one command per call" "its own Bash call" "$result"
 assert_contains "reminds Claude to write paths literally" 'instead of using variables like $TMPDIR' "$result"
 assert_contains "reminds Claude to quote paths with spaces" "Put a path with spaces in double quotes" "$result"
+assert_contains "tells Claude not to run perl" "Never run perl" "$result"
 assert_eq "appends NO_COLOR and keeps existing env lines" $'export FOO=bar\nexport NO_COLOR=1' "$(cat "$ENV_FILE")"
 rm -f "$ENV_FILE"
 

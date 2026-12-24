@@ -4,6 +4,13 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## strict-bash 1.6.0 - 2026-12-25
+
+- `block-inline-edit` denies every perl command, in every permission mode. Before, it denied only `perl -i`, and
+  missed flags with a digit, like `perl -0pi`. The exception for `docs/plans/` is gone.
+  Commands that only name perl, like `grep perl f`, pass.
+- The session-start message tells Claude not to run perl.
+
 ## agterm 3.0.0 - 2026-12-24
 
 - Breaking: the code explorer is gone from this plugin, so a key that runs `explorer.py` stops working. It is a
