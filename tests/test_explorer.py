@@ -305,6 +305,21 @@ class TestServer(RepoCase):
         self.assertIn(f"connect-src {self.server.origin};", page)
         self.assertIn(json.dumps(self.server.url), page)
 
+    def test_every_icon_exists(self) -> None:
+        data = json.loads(explorer.ICONS.read_text(encoding="utf-8"))
+        for name, icon in {**data["names"], **data["extensions"], "": data["default"]}.items():
+            self.assertIn(icon, data["icons"], name)
+            self.assertEqual(name, name.lower())
+        # these go into the page's html as they are
+        for glyph, *colors in data["icons"].values():
+            self.assertEqual(len(glyph), 1)
+            self.assertTrue(0xE000 <= ord(glyph) <= 0xF8FF)
+            for color in colors:
+                self.assertRegex(color, r"^(#[0-9a-f]{6})?$")
+        self.assertEqual([data["names"].get(n) for n in ("makefile", "readme.md", "go.mod")], ["_makefile", "_info", "_go2"])
+        self.assertEqual([data["extensions"].get(n) for n in ("go", "md", "dockerfile", "sh")], ["_go2", "_markdown", "_docker", "_shell"])
+        self.assertEqual(explorer.ICON_FONT.read_bytes()[:4], b"wOFF")
+
     def test_answers_the_local_page_only(self) -> None:
         # the page is a local file, whose fetch() calls carry Origin: null
         for origin, allowed in (("null", "null"), ("", None), ("https://evil.example", None)):

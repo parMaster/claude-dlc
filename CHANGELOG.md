@@ -4,6 +4,11 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## agterm 2.11.0 - 2026-12-24
+
+- The code explorer shows a file icon in the file list, the changes list and the `⌘P` list. The icons are VS
+  Code's default set, Seti (MIT), and come with the plugin.
+
 ## agterm 2.10.0 - 2026-12-24
 
 - The code explorer finds a file with `⌘P`, as VS Code does. `/` now searches the text of the open file with

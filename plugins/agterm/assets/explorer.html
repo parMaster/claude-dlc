@@ -22,6 +22,13 @@ header button.on { background: color-mix(in srgb, var(--accent) 30%, var(--bar))
 #side .row .mk { flex: none; font-weight: 700; color: var(--warn); }
 #side .row .mk.A, #side .row .mk.q { color: var(--done); }
 #side .row .mk.D, #side .row .mk.U { color: var(--bad); }
+/* the glyph is generated content, so it is never part of a name that is copied */
+.no-icons .ic { display: none; }
+.ic { flex: none; width: 18px; height: 1em; font: 20px/1 seti; position: relative; user-select: none; -webkit-user-select: none; }
+.ic::before { content: attr(data-ic); position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+#side .row .ic { align-self: center; }
+#side .row.ign .ic { opacity: 0.5; }
+.toc-item .ic { align-self: center; }
 #side .row .nt { flex: none; color: var(--warn); }
 #side .row.ign { color: var(--faint); }
 #side .row.shown .nm { color: var(--h1); }
@@ -149,6 +156,32 @@ tr.slot .free { width: 0; }
     return JSON.parse(text);
   };
 
+  // file icons: VS Code's Seti set, matched by the whole name first and then by the longest extension
+  const {icons, names: iconNames, extensions, default: plain} = pageData.icons;
+  // the bytes go in directly, so the page's policy can keep refusing every font address
+  const seti = new FontFace('seti', Uint8Array.from(atob(pageData.iconFont), (c) => c.charCodeAt(0)));
+  document.fonts.add(seti);
+  seti.load().catch(() => document.documentElement.classList.add('no-icons'));
+  // the colors come in two sets, and the page's background, not the system's look, tells which one is readable
+  const lightPage = (() => {
+    const c = document.createElement('canvas').getContext('2d');
+    c.fillStyle = getComputedStyle(document.body).backgroundColor;
+    c.fillRect(0, 0, 1, 1);
+    const [r, g, b] = c.getImageData(0, 0, 1, 1).data;
+    return r * 0.299 + g * 0.587 + b * 0.114 > 140;
+  })();
+  const iconHTML = (path) => {
+    const base = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
+    let name = Object.hasOwn(iconNames, base) ? iconNames[base] : '';
+    for (let at = base.indexOf('.'); at >= 0 && !name; at = base.indexOf('.', at + 1)) {
+      const ext = base.slice(at + 1);
+      if (Object.hasOwn(extensions, ext)) name = extensions[ext];
+    }
+    const [glyph, dark, light] = icons[name || plain];
+    const color = lightPage ? light : dark;
+    return '<span class="ic" data-ic="' + glyph + '"' + (color ? ' style="color:' + color + '"' : '') + '></span>';
+  };
+
   // a plain-text body, because a JSON one from a local file needs a preflight request that the server does not answer
   const send = async (name, data) => {
     const res = await fetch(server + name, {method: 'POST', body: JSON.stringify(data)});
@@ -248,7 +281,7 @@ tr.slot .free { width: 0; }
     const mark = r.mark ? '<span class="mk ' + (r.mark === '?' ? 'q' : r.mark) + '">' + esc(r.mark) + '</span>' : '';
     return head + '<div class="row' + (r.ign ? ' ign' : '') + (isShown(r) ? ' shown' : '') + '" data-i="' + i + '" title="' + esc((r.old ? r.old + ' → ' : '') + r.path) +
       '" style="padding-left:' + (10 + r.depth * 14) + 'px">' + (tab === 'files' ? '<span class="tw">' + (r.dir ? (r.open ? '▾' : '▸') : '') + '</span>' : '') +
-      '<span class="nm">' + esc(r.name) + '</span>' + noted + mark + '</div>';
+      (r.dir ? '' : iconHTML(r.path)) + '<span class="nm">' + esc(r.name) + '</span>' + noted + mark + '</div>';
   };
   const keyOf = (r) => (r ? (r.group || '') + ':' + r.path : '');
   const select = (i, scroll = true) => {
@@ -737,7 +770,7 @@ tr.slot .free { width: 0; }
     }
     list.innerHTML = found.map((f) => {
       const hit = new Set(f.pos);
-      return '<div class="toc-item"><span class="t">' + Array.from({length: f.path.length}, (_, i) =>
+      return '<div class="toc-item">' + (f.note ? '' : iconHTML(f.path)) + '<span class="t">' + Array.from({length: f.path.length}, (_, i) =>
         (hit.has(i) ? '<b class="hit">' + esc(f.path[i]) + '</b>' : esc(f.path[i]))).join('') + '</span></div>';
     }).join('') || '<div class="toc-empty">No matches</div>';
     setPick(0);

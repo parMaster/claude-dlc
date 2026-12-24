@@ -9,6 +9,7 @@ The repo is never changed: notes are kept in webrev's temp folder, and a submit 
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -28,6 +29,8 @@ from urllib.parse import parse_qs, urlsplit
 import webrev
 
 TEMPLATE = webrev.ASSETS / "explorer.html"
+ICONS = webrev.ASSETS / "seti-icons-vscode-1.151.1.json"
+ICON_FONT = webrev.ASSETS / "seti-icons-vscode-1.151.1.woff"
 MAX_BYTES = 1024 * 1024
 SNIFF_BYTES = 8000
 POLL_SECONDS = 1.5
@@ -554,7 +557,8 @@ class Handler(BaseHTTPRequestHandler):
 def page(root: str, server: Server) -> str:
     # the page looks like webrev, so it follows webrev's color settings
     data = {"background": webrev.page_color("WEBREV_BACKGROUND"), "foreground": webrev.page_color("WEBREV_FOREGROUND"),
-            "server": server.url}
+            "server": server.url, "icons": json.loads(ICONS.read_text(encoding="utf-8")),
+            "iconFont": base64.b64encode(ICON_FONT.read_bytes()).decode()}
     html = webrev.fill_template(TEMPLATE, os.path.basename(root), "", data)
     # the first match is the meta tag, which comes before the title and the page data
     return html.replace("__EXPLORER_CSP__", PAGE_CSP.format(server=server.origin), 1)

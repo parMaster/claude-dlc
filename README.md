@@ -230,6 +230,7 @@ command "Code Explorer" cmd+shift+e /bin/zsh -c 'exec python3 "$0"' ~/.claude/pl
 ```
 
 - **Files** is the tree of tracked and untracked files, with change marks. `vendor/` starts folded. In a repo with over 1000 files of its own, every folder does.
+- Files have the icons of VS Code's default theme, [Seti](https://github.com/jesseweed/seti-ui) (MIT). They come with the plugin.
 - **Changes** lists the staged, unstaged and untracked files. A partly staged file is in two groups, and each entry opens its own diff.
 - Code is highlighted, and markdown opens rendered. A file or diff over 1 MB, or a binary file, shows a short message instead.
 - The page reads the repo again when it gets focus. The open file, the scroll position and the unfolded folders stay.
