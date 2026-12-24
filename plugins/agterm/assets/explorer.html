@@ -87,6 +87,7 @@ tr.slot .free { width: 0; }
   <span id="branch"></span>
   <button type="button" id="files-tab">Files</button>
   <button type="button" id="changes-tab">Changes <span class="n">0</span></button>
+  <button type="button" id="search-btn" disabled>Search</button>
   <button type="button" id="notes-btn" disabled>Notes <span class="n">0</span></button>
   <button type="button" id="submit-btn" class="primary" disabled>Submit<span class="key">⌘↵</span></button>
   <button type="button" id="close-btn" title="close">✕</button>
@@ -94,7 +95,7 @@ tr.slot .free { width: 0; }
 <div id="side"></div>
 <div id="main"><div id="sheet"><div id="doc"></div></div></div>
 <footer>
-  <span><b>tab</b> pane</span><span><b>⇧↑↓</b> scroll file</span><span><b>/</b> find file</span>
+  <span><b>tab</b> pane</span><span><b>⇧↑↓</b> scroll file</span><span><b>⌘P</b> find file</span><span><b>/</b> search</span>
   <span><b>c</b> changes</span><span><b>d</b> diff</span><span><b>s</b> source</span><span><b>a</b> note</span><span><b>f</b> file note</span>
   <span><b>n p</b> next, previous note</span><span><b>m</b> notes</span>
   <span><b>i</b> ignored</span><span><b>w</b> wrap</span><span><b>r</b> refresh</span><span><b>q</b> close</span>
@@ -106,7 +107,7 @@ tr.slot .free { width: 0; }
 <script>/*__WEBREV_SHARED_JS__*/</script>
 <script>
 (() => {
-  const {applyTheme, esc, highlightLines, codeHTML, renderMarkdown, fuzzy} = webrevShared;
+  const {applyTheme, esc, highlightLines, codeHTML, renderMarkdown, fuzzy, textSearch} = webrevShared;
   const pageData = JSON.parse(document.getElementById('page-data').textContent);
   applyTheme(pageData);
   // the page is a local file, so every call names the server in full
@@ -121,6 +122,7 @@ tr.slot .free { width: 0; }
   // highlighting a file above this size takes long enough to feel like a hang
   const HIGHLIGHT_LIMIT = 400000;
   const FOUND_LIMIT = 100;
+  const LINES_LIMIT = 1000;
 
   let repo = {root: '', branch: '', files: [], staged: [], unstaged: [], untracked: []};
   let known = new Set();
@@ -418,6 +420,7 @@ tr.slot .free { width: 0; }
     placeNotes();
     main.scrollTo(0, 0);
     if (next.line) goLine(next.line); else setCur(0, '');
+    searchAgain();
     for (const el of side.querySelectorAll('.row')) el.classList.toggle('shown', isShown(rows[el.dataset.i]));
     // d changes what is shown without a move in the sidebar, so the selection follows it
     const at = tab === 'changes' && next.group ? rows.findIndex(isShown) : -1;
@@ -502,6 +505,7 @@ tr.slot .free { width: 0; }
     });
     // the page's own keys must not see what is typed here
     el.addEventListener('keydown', (ev) => {
+      if (isFindFile(ev)) return;
       ev.stopPropagation();
       if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); commit(); }
       if (ev.key === 'Escape') { ev.preventDefault(); endEditor(); }
@@ -619,6 +623,7 @@ tr.slot .free { width: 0; }
       draw(reply);
       readTexts(reply);
       setCur(line, '');
+      searchAgain();
     }
     placeNotes();
     main.scrollTop = at;
@@ -642,7 +647,46 @@ tr.slot .free { width: 0; }
     });
   };
 
-  // finds a file, or a note
+  // text search in the open file, with webrev's keys: / opens the list, ] and [ step, esc clears
+  const searchBtn = $('search-btn');
+  let search = null;                 // {typed, path, hits, i}
+  const startSearch = (typed, el) => {
+    const q = textSearch.queryOf(typed);
+    const hits = q.trim() ? textSearch.matches(blocks, q) : [];
+    if (!hits.length) { clearSearch(); return; }
+    // the first match at or after el
+    const i = el ? hits.findIndex((h) => h.el === el || el.compareDocumentPosition(h.el) & Node.DOCUMENT_POSITION_FOLLOWING) : 0;
+    search = {typed, path: view.path, hits, i: Math.max(0, i)};
+    paintSearch();
+  };
+  const paintSearch = () => {
+    textSearch.paint(search.hits, search.hits[search.i]);
+    searchBtn.textContent = 'Search ' + (search.i + 1) + '/' + search.hits.length;
+  };
+  const clearSearch = () => { search = null; textSearch.paint([]); searchBtn.textContent = 'Search'; };
+  // a drawn view has new lines, so the matches are looked up again; another file starts without a search
+  const searchAgain = () => {
+    searchBtn.disabled = !blocks.length;
+    if (!search) return;
+    if (search.path === view.path) startSearch(search.typed, blocks[cur]); else clearSearch();
+  };
+  const showHit = () => {
+    const h = search.hits[search.i];
+    paintSearch();
+    setCur(blocks.indexOf(h.el), '');
+    const box = main.getBoundingClientRect();
+    const r = h.range.getBoundingClientRect();
+    if (r.top < box.top || r.bottom > box.bottom) main.scrollTop += r.top - (box.top + box.bottom) / 2;
+    // unwrapped code can hold the match off to the side
+    if (r.left < box.left || r.right > box.right) main.scrollLeft += r.left - (box.left + box.right) / 2;
+  };
+  const stepHit = (dir) => {
+    if (!search) return;
+    search.i = (search.i + dir + search.hits.length) % search.hits.length;
+    showHit();
+  };
+
+  // finds a file, a note, or a line of the open file
   const finder = $('toc');
   const query = finder.querySelector('.toc-q');
   const list = finder.querySelector('.toc-list');
@@ -654,7 +698,27 @@ tr.slot .free { width: 0; }
     Array.from(list.children).forEach((el, n) => el.classList.toggle('sel', n === pick));
     if (list.children[pick]) list.children[pick].scrollIntoView({block: 'nearest'});
   };
+  const findLines = () => {
+    const q = textSearch.queryOf(query.value);
+    found = [];
+    let home = 0;
+    if (!q.trim()) { list.innerHTML = '<div class="toc-empty">type to search</div>'; return; }
+    const out = [];
+    for (let i = 0; i < blocks.length && found.length < LINES_LIMIT; i++) {
+      const {text, lower} = textSearch.modelOf(blocks[i]);
+      const at = lower.indexOf(q);
+      if (at < 0) continue;
+      // the first match at or after the current line is picked
+      if (i < cur) home = found.length + 1;
+      found.push({line: blocks[i]});
+      const [before, hit, after] = textSearch.snippet(text, at, q.length).map(esc);
+      out.push('<div class="toc-item"><span class="ln">' + blocks[i].dataset.ls + '</span><span class="t">' + before + '<b class="hit">' + hit + '</b>' + after + '</span></div>');
+    }
+    list.innerHTML = out.join('') || '<div class="toc-empty">No matches</div>';
+    setPick(home < found.length ? home : 0);
+  };
   const find = () => {
+    if (finding === 'text') { findLines(); return; }
     const q = query.value.trim();
     if (finding === 'notes') {
       const all = inOrder().map((note) => ({path: note.open + (note.first ? ':' + note.first : '') + (note.stale ? ' (outdated)' : '') + '  ' + note.text.split('\n')[0], pos: [], note}));
@@ -683,15 +747,24 @@ tr.slot .free { width: 0; }
     if (editing) commit();
     disarm();
     finding = what;
-    query.placeholder = what === 'notes' ? 'find note' : 'find file';
+    query.placeholder = {files: 'find file', notes: 'find note', text: 'search text'}[what];
     finder.hidden = false;
-    query.value = '';
+    query.value = what === 'text' && search ? search.typed : '';
     find();
     query.focus();
+    query.select();
   };
   const openNotes = () => { if (notes.length) openFinder('notes'); else showError('no notes yet'); };
+  const openSearch = () => { if (blocks.length && drawn === view) openFinder('text'); else showError('open a file first'); };
   const closeFinder = () => { finder.hidden = true; query.blur(); };
-  const takePick = () => { const f = found[pick]; closeFinder(); if (f && f.note) goNote(f.note).catch(showError); else if (f) { setPane('main'); openFile(f.path); } };
+  const takePick = () => {
+    const f = found[pick];
+    if (!f) return;
+    closeFinder();
+    if (f.note) { goNote(f.note).catch(showError); return; }
+    setPane('main');
+    if (f.line) { startSearch(query.value, f.line); if (search) showHit(); } else openFile(f.path);
+  };
   query.addEventListener('input', find);
   finder.addEventListener('click', (ev) => {
     const item = ev.target.closest('.toc-item');
@@ -760,13 +833,16 @@ tr.slot .free { width: 0; }
   };
   const KEYS = {
     ArrowDown: () => move(1), ArrowUp: () => move(-1), ArrowLeft: left, ArrowRight: right, Enter: () => { if (pane === 'side') openRow(rows[sel]); else noteLine(); },
-    Tab: () => setPane(pane === 'side' ? 'main' : 'side'), '/': () => openFinder('files'), c: () => setTab(tab === 'files' ? 'changes' : 'files'),
+    Tab: () => setPane(pane === 'side' ? 'main' : 'side'), '/': openSearch, ']': () => stepHit(1), '[': () => stepHit(-1), Escape: clearSearch, c: () => setTab(tab === 'files' ? 'changes' : 'files'),
     d: nextDiff, s: toggleSource, i: () => toggleIgnored().catch(showError), w: () => document.body.classList.toggle('nowrap'),
     a: noteLine, f: noteFile, n: () => stepNote(1), p: () => stepNote(-1), m: openNotes,
     r: () => (ready ? refreshNow() : start()), q: close, g: () => ends(false), Home: () => ends(false), G: () => ends(true), End: () => ends(true),
     PageDown: () => pageBy(1), PageUp: () => pageBy(-1),
   };
+  const isFindFile = (ev) => ev.metaKey && !ev.ctrlKey && !ev.altKey && !ev.shiftKey && ev.key === 'p';
   document.addEventListener('keydown', (ev) => {
+    // works everywhere, also while a note is typed or another list is open
+    if (isFindFile(ev)) { ev.preventDefault(); showError(''); openFinder('files'); return; }
     if (!finder.hidden) { finderKeys(ev); return; }
     const chord = ev.metaKey || ev.ctrlKey;
     // a click outside the editor takes its focus, and the next key brings it back; copying stays with the selection
@@ -831,6 +907,7 @@ tr.slot .free { width: 0; }
   });
   $('files-tab').addEventListener('click', () => setTab('files'));
   $('changes-tab').addEventListener('click', () => setTab('changes'));
+  searchBtn.addEventListener('click', openSearch);
   $('notes-btn').addEventListener('click', openNotes);
   submitBtn.addEventListener('click', submit);
   $('close-btn').addEventListener('click', close);
@@ -842,7 +919,7 @@ tr.slot .free { width: 0; }
     await refreshNow();
     setTab('files');
     if (hash.get('file')) openFile(hash.get('file'), Number(hash.get('line')) || 0);
-    else if (!view) doc.innerHTML = '<div class="msg">Pick a file on the left, or press / to find one.</div>';
+    else if (!view) doc.innerHTML = '<div class="msg">Pick a file on the left, or press ⌘P to find one.</div>';
     try {
       const saved = await ask('notes');
       if (!saved.notes) throw new Error(saved.message);

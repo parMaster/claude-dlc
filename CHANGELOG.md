@@ -4,6 +4,11 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## agterm 2.10.0 - 2026-12-24
+
+- The code explorer finds a file with `⌘P`, as VS Code does. `/` now searches the text of the open file with
+  webrev's keys: `]` and `[` step through the matches, and `esc` clears them.
+
 ## agterm 2.9.0 - 2026-12-24
 
 - The code explorer takes review notes on code, markdown, diff lines and whole files. Submit saves them to a

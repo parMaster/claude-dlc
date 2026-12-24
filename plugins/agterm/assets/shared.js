@@ -1,4 +1,4 @@
-// what the review page and the code explorer both use: theme colors, highlighting, markdown, fuzzy matching
+// what the review page and the code explorer both use: theme colors, highlighting, markdown, fuzzy matching, text search
 const webrevShared = (() => {
   const applyTheme = ({background, foreground, style}) => {
     // WEBREV_BACKGROUND / WEBREV_FOREGROUND replace the theme colors; a chosen foreground is used as is, not softened
@@ -118,5 +118,90 @@ const webrevShared = (() => {
     return {score: score - pos[0] * 0.01, pos};
   };
 
-  return {applyTheme, esc, highlightLines, codeHTML, renderMarkdown, fuzzy};
+  const textSearch = (() => {
+    // a block's text with whitespace runs collapsed; block text never changes, so each is read once
+    const models = new WeakMap();
+    const chars = (el, take) => {
+      let space = true;
+      // the sign of a diff line is not part of its text
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, (n) => (n.parentNode.className === 'sg' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+        const s = n.nodeValue;
+        for (let i = 0; i < s.length; i++) {
+          const ws = /\s/.test(s[i]);
+          if (ws && space) continue;
+          take(ws ? ' ' : s[i], n, i);
+          space = ws;
+        }
+      }
+      return space;
+    };
+    const modelOf = (el) => {
+      let m = models.get(el);
+      if (m) return m;
+      const text = [];
+      if (chars(el, (c) => text.push(c)) && text.length) text.pop();
+      // a char whose lowercase is longer, like İ, keeps its case so offsets stay aligned
+      m = {text: text.join(''), lower: text.map((c) => (c.toLowerCase().length === 1 ? c.toLowerCase() : c)).join(''), map: null};
+      models.set(el, m);
+      return m;
+    };
+    // the text node and offset behind each char turn a match in the flat text into a Range; only a block with a match needs them
+    const rangeOf = (el, at, len) => {
+      const m = modelOf(el);
+      if (!m.map) { m.map = []; chars(el, (c, n, i) => m.map.push([n, i])); }
+      const r = document.createRange();
+      r.setStart(m.map[at][0], m.map[at][1]);
+      r.setEnd(m.map[at + len - 1][0], m.map[at + len - 1][1] + 1);
+      return r;
+    };
+    const queryOf = (typed) => typed.replace(/\s+/g, ' ').toLowerCase();
+    // every match of a query in document order
+    const matches = (blocks, q) => {
+      const hits = [];
+      for (const el of blocks) {
+        const {lower} = modelOf(el);
+        for (let at = lower.indexOf(q); at >= 0; at = lower.indexOf(q, at + q.length)) hits.push({el, range: rangeOf(el, at, q.length)});
+      }
+      return hits;
+    };
+    // a list row shows a window of text around the first hit, so a hit deep in a long paragraph stays visible
+    const snippet = (text, at, len) => {
+      const start = Math.max(0, at - 30);
+      const end = Math.min(text.length, Math.max(start + 160, at + len));
+      return [(start > 0 ? '…' : '') + text.slice(start, at), text.slice(at, at + len), text.slice(at + len, end) + (end < text.length ? '…' : '')];
+    };
+    // highlights paint ranges without touching the DOM; ::highlight may not see page variables, so the
+    // colors are resolved here and written as plain values
+    const canPaint = !!(window.CSS && CSS.highlights && window.Highlight);
+    let painted = null;
+    const paint = (hits, current) => {
+      if (!canPaint) return;
+      if (!hits.length) { CSS.highlights.delete('wr-hit'); CSS.highlights.delete('wr-cur'); painted = null; return; }
+      if (!document.getElementById('wr-highlights')) {
+        const probe = document.createElement('span');
+        document.body.append(probe);
+        const tone = (pct) => {
+          probe.style.backgroundColor = 'color-mix(in srgb, var(--warn) ' + pct + '%, transparent)';
+          return getComputedStyle(probe).backgroundColor;
+        };
+        const st = document.createElement('style');
+        st.id = 'wr-highlights';
+        st.textContent = '::highlight(wr-hit) { background-color: ' + tone(30) + '; }\n'
+          + '::highlight(wr-cur) { background-color: ' + tone(70) + '; }';
+        document.head.append(st);
+        probe.remove();
+      }
+      if (hits !== painted) {
+        const all = new Highlight();
+        for (const h of hits) all.add(h.range);
+        CSS.highlights.set('wr-hit', all);
+        painted = hits;
+      }
+      CSS.highlights.set('wr-cur', new Highlight(current.range));
+    };
+    return {queryOf, modelOf, matches, snippet, paint};
+  })();
+
+  return {applyTheme, esc, highlightLines, codeHTML, renderMarkdown, fuzzy, textSearch};
 })();

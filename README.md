@@ -243,7 +243,8 @@ command "Code Explorer" cmd+shift+e /bin/zsh -c 'exec python3 "$0"' ~/.claude/pl
 | `←` / `→` | fold / unfold a folder or open a file; `Enter` opens too |
 | `⇧↑` / `⇧↓`, `⇧PgUp` / `⇧PgDn` | scroll the file while the sidebar keeps the focus |
 | `tab` | switch between the sidebar and the file |
-| `/` | find a file by name |
+| `⌘P` | find a file by name, also while you type a note |
+| `/` | search the open file; `]` / `[` step through the matches, `esc` clears them |
 | `c` | switch between Files and Changes |
 | `d` | step through the file, its unstaged diff and its staged diff |
 | `s` | markdown: rendered or source |
