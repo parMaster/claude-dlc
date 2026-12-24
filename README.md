@@ -145,7 +145,7 @@ Writing style for technical communication.
 
 ### [agterm](plugins/agterm)
 
-Helpers for [agterm](https://github.com/umputun/agterm): review a plan, a document or Claude's last reply on a page you can annotate, open HTML files and URLs in an overlay (a panel floating over the current session that closes on Cmd-W or its close button), browse the repo and review its files and diffs from a key ([code explorer](#code-explorer)), hand a plan or a task off to a fresh session, and chat with Codex in the other pane.
+Helpers for [agterm](https://github.com/umputun/agterm): review a plan, a document or Claude's last reply on a page you can annotate, open HTML files and URLs in an overlay (a panel floating over the current session that closes on Cmd-W or its close button), hand a plan or a task off to a fresh session, and chat with Codex in the other pane.
 
 ```
 /plugin install agterm@parmaster-claude-dlc
@@ -221,72 +221,9 @@ The PreToolUse hook also approves Claude's `mailbox-chat.py status` and `status 
 
 Limits: unread mail is lost when agterm quits or the pane closes. After `/clear` in Codex, give it a prompt before the chat goes on. Needs agterm 0.40.0+, Codex with `codex queue`, and `python3` 3.9+. Adapted from agterm's [two-agent-mailbox-chat](https://github.com/umputun/agterm/tree/master/cookbook/two-agent-mailbox-chat) recipe (MIT, Umputun).
 
-#### Code explorer
-
-One key opens the session's Git repo in an overlay, where you read files and diffs and leave review notes for the agent in the pane. There is no skill for it, so it costs no context. Add this line to `~/.config/agterm/keymap.conf`, change the chord to taste, then run `agtermctl keymap reload`:
-
-```
-command "Code Explorer" cmd+shift+e /bin/zsh -c 'exec python3 "$0"' ~/.claude/plugins/marketplaces/parmaster-claude-dlc/plugins/agterm/scripts/explorer.py
-```
-
-It also works in plain [Ghostty](https://ghostty.org) on macOS, where the page opens in a window of its own. Start it with this command, bound in any way you like:
-
-```
-python3 ~/.claude/plugins/marketplaces/parmaster-claude-dlc/plugins/agterm/scripts/explorer.py
-```
-
-A Ghostty key can't run a program, but it can type the command for you. This line in Ghostty's config does that, and the `!` makes it work both in zsh and at Claude's prompt:
-
-```
-keybind = super+shift+e=text:! python3 ~/.claude/plugins/marketplaces/parmaster-claude-dlc/plugins/agterm/scripts/explorer.py\r
-```
-
-The key types into whatever has the focus, so don't press it in vim or with a half-written prompt. Press it while Claude is idle: a busy Claude gets the line as a message instead of running it. To open the explorer at any time, use another tab or split, or bind the command in a launcher.
-
-- **Files** is the tree of tracked and untracked files, with change marks. `vendor/` starts folded. In a repo with over 1000 files of its own, every folder does.
-- Files have the icons of VS Code's default theme, [Seti](https://github.com/jesseweed/seti-ui) (MIT). They come with the plugin.
-- **Changes** lists the staged, unstaged and untracked files. A partly staged file is in two groups, and each entry opens its own diff.
-- Code is highlighted, and markdown opens rendered. A file or diff over 1 MB, or a binary file, shows a short message instead.
-- The page reads the repo again when it gets focus. The open file, the scroll position and the unfolded folders stay.
-- **Notes** go on a line of code, a markdown block, a line of a diff or a whole file. Press `a` or click a line number. Closing the page keeps them, even a half-written one, until the system cleans its temp folder. Each session and repo has its own. In Ghostty each terminal counts as a session, so notes stay with the tab or split they were written from.
-- A note follows its line when the file changes. When the line is gone, the note is marked outdated. A note on a staged diff shows only there, because the staged file can have other line numbers than the file on disk.
-- **Submit** writes all notes to a file and types `Address my code review notes in <file>` into the pane or the Ghostty terminal you started from. It doesn't press Return, so you can add to the prompt first. Claude may ask once per session for permission to read that file, because it is outside the repo.
-
-| Key | Action |
-|-----|--------|
-| `↑` / `↓` | move in the sidebar or the file |
-| `←` / `→` | fold / unfold a folder or open a file; `Enter` opens too |
-| `⇧↑` / `⇧↓`, `⇧PgUp` / `⇧PgDn` | scroll the file while the sidebar keeps the focus |
-| `tab` | switch between the sidebar and the file |
-| `⌘P` | find a file by name, also while you type a note; finds ignored files too while `i` shows them |
-| `/` | search the open file; `]` / `[` step through the matches, `esc` clears them |
-| `c` | switch between Files and Changes |
-| `d` | step through the file, its unstaged diff and its staged diff |
-| `s` | markdown: rendered or source |
-| `i` | show or hide ignored files |
-| `w` | wrap long lines or not |
-| `g` / `G`, `PgUp` / `PgDn` | top / bottom, page up / down |
-| `a` or `Enter`, in the file | write or edit a note on the current line |
-| `f` | note on the whole file |
-| `n` / `p` | next / previous note, across files |
-| `m` | list the notes and jump to one |
-| `⌘↵` / `esc`, in a note | save / cancel |
-| `⌘↵` twice | submit the notes |
-| `r` | refresh |
-| `q` | close and keep the notes |
-
-```
-key ─▶ explorer.py ─┬─ server on 127.0.0.1, stops a few seconds after the overlay closes
-                    └─ page file ─▶ overlay, or a window in Ghostty ─▶ fetch() to the server
-```
-
-The page opens as a local file, so it paints dark at once; a page loaded from the server flashed white first. The server answers only its own page: the address holds a random token. It refuses any path that leads outside the repo, and it never changes the repo or the index. Notes are kept in the system's temp folder. The page uses the terminal theme, or webrev's `WEBREV_BACKGROUND` and `WEBREV_FOREGROUND` from `~/.zshenv`. Needs agterm 0.48+ or Ghostty 1.3+, `git` and `python3` 3.9+; macOS's own `python3` is enough.
-
-In Ghostty the window is a script that macOS's `osascript` runs, so there is nothing to install. The command returns once the window is up, and the server stops when it closes. A terminal and repo have one window at a time. macOS may ask once whether to allow control of Ghostty, which finds your terminal and types the submitted line. If Ghostty has a separate light and dark theme, the page always takes the light one; set `WEBREV_BACKGROUND` and `WEBREV_FOREGROUND` to change that.
-
 #### Optional agterm key commands
 
-Four more custom commands for agterm's `~/.config/agterm/keymap.conf`. Three open an overlay straight from a key, without going through Claude; one starts `annotate` from the palette. Paste the ones you want, change the chords to taste, then run `agtermctl keymap reload`. Each is a single line.
+Four custom commands for agterm's `~/.config/agterm/keymap.conf`. Three open an overlay straight from a key, without going through Claude; one starts `annotate` from the palette. Paste the ones you want, change the chords to taste, then run `agtermctl keymap reload`. Each is a single line.
 
 **Backlog Dashboard** builds the `planning` plugin's backlog dashboard for the session's repo and opens it. It needs the `planning` plugin from this marketplace, `git` and `jq`. In a folder with no backlog it shows the reason as a short message.
 

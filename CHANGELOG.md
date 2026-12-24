@@ -4,6 +4,13 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## agterm 3.0.0 - 2026-12-24
+
+- Breaking: the code explorer is gone from this plugin, so a key that runs `explorer.py` stops working. It is a
+  tool of its own now, [overlook](https://github.com/parMaster/overlook), with its own releases. Install it as
+  its README says, then use this line in `keymap.conf`:
+  `command "Overlook" cmd+shift+e /bin/zsh -c 'exec "$0"' ~/.local/bin/overlook`
+
 ## agterm 2.12.0 - 2026-12-24
 
 - The code explorer works in plain Ghostty on macOS too. The same command opens the page in a window of its own,

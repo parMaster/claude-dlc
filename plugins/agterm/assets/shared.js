@@ -1,4 +1,4 @@
-// what the review page and the code explorer both use: theme colors, highlighting, markdown, fuzzy matching, text search
+// what the review page builds on: theme colors, highlighting, markdown, fuzzy matching, text search
 const webrevShared = (() => {
   const applyTheme = ({background, foreground, style}) => {
     // WEBREV_BACKGROUND / WEBREV_FOREGROUND replace the theme colors; a chosen foreground is used as is, not softened
