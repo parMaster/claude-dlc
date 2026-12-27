@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: sleep 15
-      - run: test "$(expr 2 + 2)" = 5
+      - run: test "$(expr 2 + 2)" = 4
   slow:
     runs-on: ubuntu-latest
     steps:
