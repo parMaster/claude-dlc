@@ -17,4 +17,4 @@ jobs:
   slow:
     runs-on: ubuntu-latest
     steps:
-      - run: sleep 75
+      - run: sleep 60
