@@ -158,14 +158,14 @@ Helpers for [agterm](https://github.com/umputun/agterm): review a plan, a docume
 | [`overlay`](plugins/agterm/skills/overlay/SKILL.md) | Opens a local HTML file or a URL. Triggers on "open <file.html> in an overlay", "show <file.html> in agterm", "open <url> in an overlay", or `/agterm:overlay [file\|url]`. HTML files and URLs open with JavaScript off unless `--js` is added. |
 | [`handoff`](plugins/agterm/skills/handoff/SKILL.md) | Sends a plan from `docs/plans/` to a fresh agterm session on Claude or Codex. Explicit-only: `/agterm:handoff [plan-file]`. |
 | [`spawn-session`](plugins/agterm/skills/spawn-session/SKILL.md) | Sends an arbitrary task to a fresh agterm session on Claude or Codex. Also triggers from natural language ("spawn a new session for this"). |
-| [`limits-panel`](plugins/agterm/skills/limits-panel/SKILL.md) | Docks a usage panel at the bottom of the sidebar in every open window. See [Limits panel](#limits-panel). Explicit-only: `/agterm:limits-panel`, so its description costs no context. |
+| [`sidebar-panel`](plugins/agterm/skills/sidebar-panel/SKILL.md) | Docks a panel at the bottom of the sidebar in every open window: an inbox of pushed branches with their CI state, above the usage limits. See [Sidebar panel](#sidebar-panel). Explicit-only: `/agterm:sidebar-panel`, so its description costs no context. |
 | [`mailbox-chat`](plugins/agterm/skills/mailbox-chat/SKILL.md) | A live back-and-forth with the agent in the other pane of the split, usually Codex, through agterm's pane mailboxes. Triggers on "ask codex …", "discuss this with codex", "get a second opinion from codex", "chat with claude" and similar. With no Codex beside it, Claude opens the split and starts one. `/planning:review-plan` uses it to have Codex review a plan. See [Mailbox chat](#mailbox-chat) for the one-time setup. |
 
 `handoff` and `spawn-session` open the new session as an agterm companion of the calling session (`agtermctl session new --parent`), so it sits indented under its parent in the sidebar with a purple icon. Claude hand-off sessions start in auto mode, or accept-edits when an org setting turns auto mode off. Hand-off sessions are flagged (`agtermctl session flag on`) so in-flight work shows up in agterm's flagged view.
 
 A Claude session started by `handoff` or `spawn-session` knows which session started it: its prompt ends with a plain "Spawned from Claude session <name>." line (the name comes from `ListAgents`). The line carries no instruction, so the new session messages the parent only when you tell it to. Codex sessions don't get the footer.
 
-A PreToolUse hook ([`approve-overlay`](plugins/agterm/scripts/approve-overlay.sh)) approves the `webrev`, `overlay` and `spawn-session` skills' own script calls, so they work in auto mode with no permission rule in settings. The hook approves only a single plain call of the plugin's `webrev.py` with `review`, `wait`, `result` or `reply`, of its `overlay.sh` with `html` or `url`, or of its `limits-panel.py` with `setup`, and stays silent for anything else. It also approves `agterm-spawn.sh` and `codex-spawn.sh` called with three or four double-quoted arguments that hold no shell metacharacters. The fourth argument may only be empty or `--model <name>`, because the script types it into the new session's shell. A saved "don't ask again" rule can't do this: the script path holds the plugin version. The handoff scripts still ask, because they start a session that edits without asking. `overlay.sh` only ever runs `agtermctl session overlay open` against `$AGTERM_SESSION_ID`, and fails with a clear message outside agterm or when an overlay is already open. It can't run arbitrary programs; use agterm's own `agterm` skill for that.
+A PreToolUse hook ([`approve-overlay`](plugins/agterm/scripts/approve-overlay.sh)) approves the `webrev`, `overlay`, `spawn-session` and `sidebar-panel` skills' own script calls, so they work in auto mode with no permission rule in settings. The hook approves only a single plain call of the plugin's `webrev.py` with `review`, `wait`, `result` or `reply`, of its `overlay.sh` with `html` or `url`, or of its `limits-panel.py` with `setup`, and stays silent for anything else. It also approves `agterm-spawn.sh` and `codex-spawn.sh` called with three or four double-quoted arguments that hold no shell metacharacters. The fourth argument may only be empty or `--model <name>`, because the script types it into the new session's shell. A saved "don't ask again" rule can't do this: the script path holds the plugin version. The handoff scripts still ask, because they start a session that edits without asking. `overlay.sh` only ever runs `agtermctl session overlay open` against `$AGTERM_SESSION_ID`, and fails with a clear message outside agterm or when an overlay is already open. It can't run arbitrary programs; use agterm's own `agterm` skill for that.
 
 A second hook ([`git-info`](plugins/agterm/scripts/git-info.sh)) keeps a line under the session's sidebar row while Claude runs. It updates when Claude starts, after each shell command, and when a turn ends:
 
@@ -174,16 +174,50 @@ A second hook ([`git-info`](plugins/agterm/scripts/git-info.sh)) keeps a line un
 
 A count shows only when it is above zero. The line goes away when Claude exits or works outside git. **Settings ▸ Interface ▸ Session info** hides it. Needs agterm 0.40.0+ and `jq`. Adapted from agterm's [claude-git-info](https://github.com/umputun/agterm/tree/master/cookbook/claude-git-info) recipe (MIT, Umputun).
 
-#### Limits panel
+#### Sidebar panel
 
-`/agterm:limits-panel` shows usage for every Claude account and Codex on the machine, in a panel at the bottom of the sidebar:
+`/agterm:sidebar-panel` docks a panel at the bottom of the sidebar, with an inbox of pushed branches above the usage limits:
 
-<img width="281" height="186" alt="Screenshot 2026-12-21 at 9 05 55 PM" src="https://github.com/user-attachments/assets/340ee91c-2db8-4e66-8ba2-e2d6b20024a1" />
+```
+INBOX
+ ◔  web         TASK-123-add-a-but…  now
+ ◔  claude-dlc  #69 Add an inbox p…   1m
+ ✗  api-server  #412 Retry failed …   5m
+ ✓  api-server  #409 Drop the old …   3h
+ ──────────────────────────────────────
+ LIMITS                  7d   5h  resets
+ work      ▓▓▓▓▓▓░░|░   74%  31%   2d15h
+```
+
+The inbox answers "which session do I go back to?" after a push. Each branch Claude pushes gets one line, and it stays until you remove it.
+
+- **Mark:** a dashed ring waits for CI, and the ring fills as jobs finish. ✓ is green CI and ✗ is red. A dash means the commit has no CI, and a clock means CI still ran after an hour. A merged PR shows the merge sign, and a closed one a crossed ring.
+- **Name:** the repo, then the PR's number and title, or the branch until a PR exists. Hover it for the full branch, the job counts and the failed jobs.
+- **Click:** the PR or branch text opens GitHub. The rest of the line selects the session that pushed, in any window. If that session is closed, only the link works.
+- **Done:** hover a line and click its ✓. Nothing else removes a line, not even a merge, because a deploy may still need a check.
+- **Order:** the newest change is on top. A push, a PR that opens, merges or closes, the first failed job and the end of CI count as changes.
+
+```
+Claude runs git push / gh pr create
+   ├─ inbox.py hook ───────▶ adds or updates the line
+   └─ inbox.py watch-hook ─▶ polls GitHub every 15 s
+                               ├─ green, no CI, or an hour passed ─▶ ends quietly
+                               └─ a job failed ─▶ wakes the session; Claude proposes a fix and waits for you
+
+agterm "status" and "app.launched" events ─▶ inbox.py refresh ─▶ merges, re-runs, items nobody watches
+```
+
+A watcher that ends with its session is replaced by a detached one, which updates the line but wakes nobody. While the panel is set up, a PreToolUse hook (`inbox.py guard`) denies `gh run watch` and `gh pr checks --watch`, because the inbox already watches. Plain `gh pr checks` still runs.
+
+The inbox reads GitHub through [`gh`](https://cli.github.com), with your login: each poll asks for the commit's checks and the branch's PR. It writes nothing there. It covers pushes Claude makes in an agterm session to `github.com`. It doesn't see a push from your own terminal or from Codex, or a PR from a fork.
+
+##### Limits panel
+
+The lower part shows usage for every Claude account and Codex on the machine. The bar covers the week from reset to reset, split into 7 days.
 
 - **Rows:** one per Claude config dir, named after it (`~/.claude` → `claude`, `~/.claude-work` → `claude-work`), plus `codex`. A machine shows only the rows it has.
 - **Pace:** the days start at the weekly reset. A fill that runs past the now marker means you spend faster than the week allows.
 - **Colors:** the bar turns yellow at 70% and red at 90%. A row with no report for an hour turns dim; hover it for the time of the last report.
-- **Needs you:** sessions that are blocked or finished, counted across every open window. Click a line to jump to the next one. The time is when the numbers were last collected.
 
 ```
 Claude status line ──▶ claude-<label>.json ─┐
@@ -191,7 +225,14 @@ Codex session logs ────────────────────�
 agterm "status" event ─▶ hooks.conf ─▶ limits-panel.py collect
 ```
 
-The files live in `${XDG_STATE_HOME:-~/.local/state}/claude-dlc/limits-panel/`. Claude numbers come from the [statusline](#statusline) plugin, which writes them only once this folder exists. Codex numbers come from the newest log in `~/.codex/sessions/`. Setup adds one `on status … limits-panel.py collect` line to agterm's `hooks.conf`, so the numbers refresh after each agent turn; delete that line to stop it. Close the panel from its header. Run the skill again to add the panel to new windows or resize it to the current rows.
+The files live in `${XDG_STATE_HOME:-~/.local/state}/claude-dlc/limits-panel/`. Claude numbers come from the [statusline](#statusline) plugin, which writes them only once this folder exists. Codex numbers come from the newest log in `~/.codex/sessions/`. The inbox keeps one file per line in `inbox/` there; delete that folder to turn the inbox and its hooks off.
+
+Setup adds these lines, and a rerun changes nothing that is already right. The paths start with `~`, and a conf file that is a link stays one, so you can share both files between machines:
+
+- `hooks.conf`: `on status … limits-panel.py collect`, `on status … inbox.py refresh` and `on app.launched … inbox.py refresh --now`. Delete a line to stop that refresh.
+- `keymap.conf`: the `Inbox Done` command, with no shortcut. A panel page can't write files, so the ✓ runs this command.
+
+Close the panel from its header. Run the skill again to add the panel to new windows or resize it to the current rows.
 
 On a machine with only Codex, run `python3 plugins/agterm/scripts/limits-panel.py setup` from a checkout of this repo, or the command the skill gives inside Codex. Needs agterm 0.48+.
 

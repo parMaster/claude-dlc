@@ -7,7 +7,8 @@
           {
             "type": "command",
             "command": "bash ${CLAUDE_PLUGIN_ROOT}/scripts/approve-overlay.sh"
-          }
+          },
+          { "type": "command", "command": "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/inbox.py guard", "timeout": 10 }
         ]
       }
     ],
@@ -40,7 +41,9 @@
       {
         "matcher": "Bash",
         "hooks": [
-          { "type": "command", "command": "bash ${CLAUDE_PLUGIN_ROOT}/scripts/git-info.sh", "timeout": 5 }
+          { "type": "command", "command": "bash ${CLAUDE_PLUGIN_ROOT}/scripts/git-info.sh", "timeout": 5 },
+          { "type": "command", "command": "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/inbox.py hook", "timeout": 30 },
+          { "type": "command", "command": "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/inbox.py watch-hook", "asyncRewake": true, "rewakeSummary": "CI failed", "timeout": 8000 }
         ]
       }
     ],

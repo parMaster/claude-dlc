@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Weekly and 5-hour usage for every Claude account and Codex, shown in an agterm sidebar panel.
+"""The agterm sidebar panel: an inbox of pushed branches above the usage of every Claude account and Codex.
 
-  limits-panel.py collect   merge the sources into limits.js (agterm runs it on every status event)
-  limits-panel.py setup     create the data folder, add the hook line, collect once, open the panel
+  limits-panel.py collect   merge the usage sources into limits.js (agterm runs it on every status event)
+  limits-panel.py setup     create the data folder, add the hook and keymap lines, collect once, open the panel
+
+inbox.py fills the inbox. This file owns the limits and the setup of both.
 
 Sources:
   <data>/claude-<label>.json   written by the statusline plugin, one file per Claude config dir
@@ -14,13 +16,15 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
-import subprocess
 import sys
-import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
+
+import inbox
+from inbox import agtermctl, data_dir, write_atomic
 
 WEEK_MINUTES = 7 * 24 * 60
 FIVE_HOUR_MINUTES = 5 * 60
@@ -32,14 +36,9 @@ PAGE_NAME = "limits.html"
 DATA_NAME = "limits.js"
 
 
-def data_dir() -> Path:
-    state = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
-    return Path(state) / "claude-dlc" / "limits-panel"
-
-
-def hooks_conf() -> Path:
+def conf_path(name: str) -> Path:
     config = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(config) / "agterm" / "hooks.conf"
+    return Path(config) / "agterm" / name
 
 
 def codex_home() -> Path:
@@ -141,17 +140,6 @@ def codex_row(home: Path) -> dict | None:
     return None
 
 
-def write_atomic(path: Path, text: str) -> None:
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
-    try:
-        with os.fdopen(fd, "w") as f:
-            f.write(text)
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-
-
 def collect() -> list[dict]:
     """Write limits.js from every source found; returns the rows. Never raises on a missing source."""
     folder = data_dir()
@@ -166,11 +154,11 @@ def collect() -> list[dict]:
     return rows
 
 
-def hook_script() -> Path:
-    """The path the hook line runs: the marketplace copy when one exists, else this file.
+def hook_script(name: str = "limits-panel.py") -> Path:
+    """The path the hook and keymap lines run: the marketplace copy when one exists, else the one beside this file.
 
     Claude Code keeps a marketplace checkout whose path survives version bumps. Codex has only the
-    versioned cache, so there the line names this file and rerunning setup moves it to the new version.
+    versioned cache, so there the lines name this version and rerunning setup moves them to the new one.
     """
     here = Path(__file__).resolve()
     parts = here.parts
@@ -179,65 +167,123 @@ def hook_script() -> Path:
         # .../plugins/cache/<marketplace>/<plugin>/<version>/scripts/limits-panel.py
         if len(parts) - i == 6:
             marketplace, plugin = parts[i + 1], parts[i + 2]
-            stable = Path(*parts[:i], "marketplaces", marketplace, "plugins", plugin, "scripts", here.name)
+            stable = Path(*parts[:i], "marketplaces", marketplace, "plugins", plugin, "scripts", name)
             if stable.is_file():
                 return stable
-    return here
+    return here.with_name(name)
 
 
-def agtermctl(*args: str) -> subprocess.CompletedProcess | None:
-    binary = os.environ.get("AGTERMCTL") or shutil.which("agtermctl")
-    if not binary:
-        return None
-    cmd = [binary, *args]
-    if os.environ.get("AGTERM_SOCKET"):
-        cmd += ["--socket", os.environ["AGTERM_SOCKET"]]
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=15)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
+def shell_path(script: Path) -> str:
+    """The script as a word of a conf line, from `~` where possible: people share these files between machines."""
+    home = Path.home().resolve()
+    if home in script.parents:
+        short = script.relative_to(home).as_posix()
+        # the shell expands ~ only outside quotes, so a path that needs them stays absolute
+        if re.fullmatch(r"[\w./@+-]+", short, re.ASCII):
+            return f"~/{short}"
+    return f'"{script}"'
 
 
-HOOK_COMMENT = "# Refresh the limits sidebar panel after each agent turn."
+HOOK_COMMENT ="# Refresh the limits sidebar panel after each agent turn."
+# event, script, arguments, comment
+HOOKS = (
+    ("status", "limits-panel.py", "collect", HOOK_COMMENT),
+    ("status", "inbox.py", "refresh", "# Update the branches in the sidebar inbox after each agent turn."),
+    ("app.launched", "inbox.py", "refresh --now", "# Pick up the sidebar inbox where it was before agterm quit."),
+)
+DONE_COMMAND = 'command "Inbox Done"'
+DONE_COMMENT = "# The check mark in the sidebar inbox runs this."
 
 
-def add_hook_line(conf: Path, script: Path) -> bool:
-    """Make hooks.conf hold one status line for this script; returns True when the file changed.
-
-    A limits line naming another path (an older version, a moved checkout) is replaced.
-    """
-    wanted = f'on status python3 "{script}" collect'
-    lines = conf.read_text().splitlines() if conf.exists() else []
+def with_line(text: str, wanted: str, comment: str, stale) -> str:
+    """The conf text holding `wanted` once under its comment. Lines for which `stale` is true are replaced."""
+    lines = text.splitlines()
     if wanted in lines:
-        return False
-    kept = [line for line in lines
-            if line != HOOK_COMMENT and not (line.split()[:2] == ["on", "status"] and "limits-panel.py" in line)]
+        return text
+    kept = [line for line in lines if line != comment and not stale(line)]
     while kept and not kept[-1].strip():
         kept.pop()
-    conf.parent.mkdir(parents=True, exist_ok=True)
     head = "\n".join(kept) + "\n\n" if kept else ""
-    write_atomic(conf, f"{head}{HOOK_COMMENT}\n{wanted}\n")
+    return f"{head}{comment}\n{wanted}\n"
+
+
+def write_conf(conf: Path, text: str) -> None:
+    # a conf that is a link into a shared folder stays one, and keeps its mode
+    conf = conf.resolve()
+    conf.parent.mkdir(parents=True, exist_ok=True)
+    mode = conf.stat().st_mode & 0o777 if conf.exists() else 0o644
+    write_atomic(conf, text)
+    conf.chmod(mode)
+
+
+def add_hook_lines(conf: Path) -> bool:
+    """Make hooks.conf hold each of the panel's lines once; returns True when the file changed.
+
+    A line naming another path (an older version, a moved checkout) is replaced.
+    """
+    old = conf.read_text() if conf.exists() else ""
+    new = old
+    for event, name, args, comment in HOOKS:
+        def stale(line: str, event: str = event, name: str = name) -> bool:
+            return line.split()[:2] == ["on", event] and f"/{name}" in line
+        new = with_line(new, f"on {event} python3 {shell_path(hook_script(name))} {args}", comment, stale)
+    if new == old:
+        return False
+    write_conf(conf, new)
     return True
 
 
+def keymap_errors(text: str) -> str:
+    """What `agtermctl keymap check` says against a keymap file with this text; empty when it is fine."""
+    trial = data_dir() / "keymap-check.conf"
+    trial.write_text(text)
+    # the check reads only the file, so it takes no socket
+    res = agtermctl("keymap", "check", str(trial), socket=False)
+    trial.unlink()
+    return (res.stderr or res.stdout).strip() or "keymap check failed" if res and res.returncode != 0 else ""
+
+
+def add_done_command(conf: Path) -> str:
+    """Make keymap.conf hold the command the page runs; returns what to tell the user, if anything."""
+    old = conf.read_text() if conf.exists() else ""
+    new = with_line(old, f"{DONE_COMMAND} python3 {shell_path(hook_script('inbox.py'))} done", DONE_COMMENT,
+                    lambda line: line.startswith(DONE_COMMAND))
+    if new == old:
+        return ""
+    errors = keymap_errors(new)
+    # an error the user's own lines already had must not block this one
+    if errors and not keymap_errors(old):
+        return f"left {conf} alone, so the inbox's check mark won't work: {errors}"
+    write_conf(conf, new)
+    agtermctl("keymap", "reload")
+    return f"added the Inbox Done command to {conf}"
+
+
 def panel_height(rows: int) -> int:
-    # the header, the "Needs you" block and padding take 94pt; each limit row 20pt
-    return 94 + 20 * rows
+    # five inbox rows of 22pt, the header, the limits heading and padding take 180pt; each limit row 20pt
+    return 180 + 20 * rows
 
 
 def setup() -> int:
     folder = data_dir()
-    folder.mkdir(parents=True, exist_ok=True)
+    inbox.inbox_dir().mkdir(parents=True, exist_ok=True)
     page = Path(__file__).resolve().parent.parent / "assets" / "limits-panel.html"
     shutil.copyfile(page, folder / PAGE_NAME)
 
-    if add_hook_line(hooks_conf(), hook_script()):
-        print(f"added the status hook to {hooks_conf()}")
+    if add_hook_lines(conf_path("hooks.conf")):
+        print(f"added the hook lines to {conf_path('hooks.conf')}")
         agtermctl("hooks", "reload")
+    said = add_done_command(conf_path("keymap.conf"))
+    if said:
+        print(said)
 
+    with inbox.store_lock():
+        inbox.write_page_data()
     rows = collect()
     labels = ", ".join(r["label"] for r in rows) or "none yet"
     print(f"rows: {labels}")
+    if not shutil.which("gh"):
+        print("gh not found: the inbox can't read CI states without it")
 
     done = agtermctl("sidebar", "panel", "open", "--html", str(folder / PAGE_NAME), "--cwd", str(folder),
                      "--js", "--height", str(panel_height(len(rows))), "--all-windows")
@@ -247,7 +293,7 @@ def setup() -> int:
     if done.returncode != 0:
         print(f"agtermctl: {(done.stderr or done.stdout).strip()}")
         return 1
-    print("opened the limits panel in every open window")
+    print("opened the panel in every open window")
     return 0
 
 

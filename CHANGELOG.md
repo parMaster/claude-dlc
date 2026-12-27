@@ -4,6 +4,19 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## agterm 4.0.0 - 2026-12-27
+
+- Breaking: `/agterm:limits-panel` is now `/agterm:sidebar-panel`. Run it once after the update to get the inbox.
+- The sidebar panel has an inbox above the limits. Each branch Claude pushes stays there with its PR and CI state
+  until you click its ✓. The text opens GitHub, and the row selects the session that pushed.
+- A failed CI job wakes the session that pushed, with the failed jobs and their links. Claude proposes a fix and
+  waits for you before it pushes. Green CI changes only the panel.
+- With the panel set up, a hook denies `gh run watch` and `gh pr checks --watch`, because the inbox already watches.
+- Setup adds two more lines to `hooks.conf` and an "Inbox Done" command to `keymap.conf`. The inbox reads GitHub
+  through `gh`.
+- The lines setup writes use `~` paths, and a conf file that is a link stays one, so machines can share them.
+- "Needs you" is gone from the panel.
+
 ## strict-bash 1.6.0 - 2026-12-25
 
 - `block-inline-edit` denies every perl command, in every permission mode. Before, it denied only `perl -i`, and

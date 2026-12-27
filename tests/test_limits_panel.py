@@ -9,12 +9,15 @@ import io
 import json
 import os
 import stat
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parent.parent / "plugins" / "agterm" / "scripts" / "limits-panel.py"
+# it imports inbox.py from its own folder
+sys.path.insert(0, str(SCRIPT.parent))
 SPEC = importlib.util.spec_from_file_location("limits_panel", SCRIPT)
 lp = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(lp)
@@ -156,27 +159,70 @@ class TestSetup(Sandbox):
         fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
         os.environ["AGTERMCTL"] = str(fake)
         self.conf = self.tmp / "config" / "agterm" / "hooks.conf"
+        self.keymap = self.conf.with_name("keymap.conf")
 
-    def test_adds_the_hook_line_once_and_opens_the_panel(self) -> None:
+    def test_adds_the_lines_once_and_opens_the_panel(self) -> None:
         self.conf.parent.mkdir(parents=True)
         self.conf.write_text("# mine\non message x\n")
+        self.keymap.write_text('map cmd+d toggle_split\ncommand "Mine" cmd+1 ./x.sh\n')
         self.claude_file("claude", seven_day={"used_percentage": 2, "resets_at": 2})
         code, out, _ = self.run_main("setup")
         self.assertEqual(code, 0, out)
         self.assertIn("rows: claude", out)
         conf = self.conf.read_text()
         self.assertTrue(conf.startswith("# mine\non message x\n\n"))
-        self.assertIn(f'on status python3 "{SCRIPT}" collect', conf)
+        inbox = SCRIPT.with_name("inbox.py")
+        self.assertEqual([line for line in conf.splitlines() if line.startswith("on ")], [
+            "on message x",
+            f'on status python3 "{SCRIPT}" collect',
+            f'on status python3 "{inbox}" refresh',
+            f'on app.launched python3 "{inbox}" refresh --now'])
+        keymap = self.keymap.read_text()
+        self.assertTrue(keymap.startswith('map cmd+d toggle_split\ncommand "Mine" cmd+1 ./x.sh\n\n'))
+        self.assertTrue(keymap.endswith(f'\ncommand "Inbox Done" python3 "{inbox}" done\n'))
         self.assertTrue((self.data / "limits.html").is_file())
+        self.assertTrue((self.data / "inbox").is_dir())
+        self.assertEqual((self.data / "inbox.js").read_text(), "window.INBOX = [];\n")
 
         self.run_main("setup")
         self.assertEqual(self.conf.read_text(), conf)
+        self.assertEqual(self.keymap.read_text(), keymap)
 
         calls = self.log.read_text().splitlines()
         self.assertEqual(calls.count("hooks reload"), 1)
+        self.assertEqual(calls.count("keymap reload"), 1)
         opens = [c for c in calls if c.startswith("sidebar panel open")]
         self.assertEqual(len(opens), 2)
-        self.assertIn(f"--html {self.data}/limits.html --cwd {self.data} --js --height 114 --all-windows", opens[0])
+        self.assertIn(f"--html {self.data}/limits.html --cwd {self.data} --js --height 200 --all-windows", opens[0])
+
+    def test_keeps_the_keymap_when_the_new_line_breaks_it(self) -> None:
+        self.conf.parent.mkdir(parents=True)
+        self.keymap.write_text("# mine\n")
+        fake = Path(os.environ["AGTERMCTL"])
+        fake.write_text('#!/bin/sh\n[ "$1 $2" = "keymap check" ] || exit 0\n'
+                        'grep -q "Inbox Done" "$3" || exit 0\necho "line 4: bad" >&2\nexit 1\n')
+        _, out, _ = self.run_main("setup")
+        self.assertIn("won't work: line 4: bad", out)
+        self.assertEqual(self.keymap.read_text(), "# mine\n")
+
+    def test_an_old_keymap_error_does_not_block_the_line(self) -> None:
+        self.conf.parent.mkdir(parents=True)
+        self.keymap.write_text("nonsense\n")
+        fake = Path(os.environ["AGTERMCTL"])
+        fake.write_text('#!/bin/sh\n[ "$1 $2" = "keymap check" ] || exit 0\necho "line 1: bad" >&2\nexit 1\n')
+        self.run_main("setup")
+        self.assertIn("Inbox Done", self.keymap.read_text())
+
+    def test_a_linked_conf_stays_a_link(self) -> None:
+        self.conf.parent.mkdir(parents=True)
+        real = self.tmp / "dotfiles-hooks.conf"
+        real.write_text("# mine\n")
+        real.chmod(0o644)
+        self.conf.symlink_to(real)
+        self.run_main("setup")
+        self.assertTrue(self.conf.is_symlink())
+        self.assertIn("limits-panel.py", real.read_text())
+        self.assertEqual(real.stat().st_mode & 0o777, 0o644)
 
     def test_creates_hooks_conf_when_missing(self) -> None:
         self.run_main("setup")
@@ -185,7 +231,9 @@ class TestSetup(Sandbox):
     def test_passes_the_socket(self) -> None:
         os.environ["AGTERM_SOCKET"] = "/tmp/agterm.sock"
         self.run_main("setup")
-        self.assertTrue(all(c.endswith("--socket /tmp/agterm.sock") for c in self.log.read_text().splitlines()))
+        calls = [c for c in self.log.read_text().splitlines() if not c.startswith("keymap check")]
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(all(c.endswith("--socket /tmp/agterm.sock") for c in calls))
 
     def test_reports_a_failed_open(self) -> None:
         fake = Path(os.environ["AGTERMCTL"])
@@ -202,6 +250,10 @@ class TestSetup(Sandbox):
         stable.touch()
         with mock.patch.object(lp, "__file__", str(cached)):
             self.assertEqual(lp.hook_script(), stable)
+            # a marketplace copy from before the inbox has no such script yet
+            self.assertEqual(lp.hook_script("inbox.py"), cached.with_name("inbox.py"))
+            stable.with_name("inbox.py").touch()
+            self.assertEqual(lp.hook_script("inbox.py"), stable.with_name("inbox.py"))
 
     def test_hook_points_to_the_cache_without_a_marketplace_copy(self) -> None:
         # Codex installs plugins only into a versioned cache
@@ -209,15 +261,35 @@ class TestSetup(Sandbox):
         with mock.patch.object(lp, "__file__", str(cached)):
             self.assertEqual(lp.hook_script(), cached)
 
-    def test_replaces_a_line_for_another_path(self) -> None:
+    def test_replaces_lines_for_another_path(self) -> None:
         self.conf.parent.mkdir(parents=True)
         self.conf.write_text('# mine\n\n# Refresh the limits sidebar panel after each agent turn.\n'
                              'on status python3 "/old/2.6.0/scripts/limits-panel.py" collect\non message x\n')
-        self.assertTrue(lp.add_hook_line(self.conf, Path("/new/limits-panel.py")))
-        self.assertEqual(self.conf.read_text(),
-                         '# mine\n\non message x\n\n# Refresh the limits sidebar panel after each agent turn.\n'
-                         'on status python3 "/new/limits-panel.py" collect\n')
-        self.assertFalse(lp.add_hook_line(self.conf, Path("/new/limits-panel.py")))
+        self.keymap.write_text('command "Inbox Done" cmd+9 python3 "/old/inbox.py" done\nmap cmd+d toggle_split\n')
+        self.assertTrue(lp.add_hook_lines(self.conf))
+        hooks = self.conf.read_text()
+        self.assertTrue(hooks.startswith(
+            '# mine\n\non message x\n\n# Refresh the limits sidebar panel after each agent turn.\n'
+            f'on status python3 "{SCRIPT}" collect\n\n'), hooks)
+        self.assertNotIn("/old/", hooks)
+        self.assertFalse(lp.add_hook_lines(self.conf))
+
+        with mock.patch.object(lp, "hook_script", lambda name="limits-panel.py": Path("/newer") / name):
+            self.assertTrue(lp.add_hook_lines(self.conf))
+        moved = self.conf.read_text()
+        self.assertNotIn(str(SCRIPT.parent), moved)
+        self.assertEqual(moved.count("/newer/"), 3)
+        self.assertEqual(moved.count("#"), hooks.count("#"))
+
+        self.run_main("setup")
+        self.assertEqual(self.keymap.read_text().count("Inbox Done"), 1)
+        self.assertTrue(self.keymap.read_text().startswith("map cmd+d toggle_split\n"))
+
+    def test_paths_start_from_the_home_folder_when_the_shell_can_expand_it(self) -> None:
+        home = self.tmp.resolve()
+        self.assertEqual(lp.shell_path(home / ".claude/x-1/inbox.py"), "~/.claude/x-1/inbox.py")
+        self.assertEqual(lp.shell_path(home / "my dir/inbox.py"), f'"{home}/my dir/inbox.py"')
+        self.assertEqual(lp.shell_path(Path("/opt/inbox.py")), '"/opt/inbox.py"')
 
     def test_hook_points_to_itself_from_a_checkout(self) -> None:
         self.assertEqual(lp.hook_script(), SCRIPT)
