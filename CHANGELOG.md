@@ -4,6 +4,9 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## global-rules - style reminder 2.8.1 - 2026-12-29
+- "Don't pad it addition" tryouts - supposed to stop 4.6 disgusting practice to pad all the answers until they're the whole screen of bullshit.
+
 ## agterm 4.0.0 - 2026-12-27
 
 - Breaking: `/agterm:limits-panel` is now `/agterm:sidebar-panel`. Run it once after the update to get the inbox.
