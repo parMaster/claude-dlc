@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Open an HTML file or a URL in an agterm overlay over the caller's own
+# Open an HTML file or a URL in an agterm overlay that fills the caller's own
 # session. Only ever runs `agtermctl session overlay open` against
 # $AGTERM_SESSION_ID — approve-overlay.sh auto-approves calls to this script on
 # the strength of that. Markdown goes to webrev.py instead.
@@ -40,7 +40,7 @@ case "$kind" in
     file=$(abs_file "$arg") || exit 1
     js=()
     [ "${3:-}" = "--js" ] && js=(--js)
-    open_overlay --html "$file" --cwd "$(dirname "$file")" --navigation ${js[@]+"${js[@]}"} --size-percent 90
+    open_overlay --html "$file" --cwd "$(dirname "$file")" --navigation ${js[@]+"${js[@]}"}
     echo "opened $file"
     ;;
   url)
@@ -50,7 +50,7 @@ case "$kind" in
     esac
     js=()
     [ "${3:-}" = "--js" ] && js=(--js)
-    open_overlay --url "$arg" ${js[@]+"${js[@]}"} --size-percent 90
+    open_overlay --url "$arg" ${js[@]+"${js[@]}"}
     echo "opened $arg"
     ;;
   *)

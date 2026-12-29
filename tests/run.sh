@@ -923,7 +923,7 @@ assert_contains "html targets the caller's session" " --target sess-1" "$(cat "$
 : > "$LOG"
 
 result=$(run_overlay "$OVERLAY_REPO/sub" html page.html --js)
-assert_contains "html passes --js" "overlay open --html $OVERLAY_REPO/sub/page.html --cwd $OVERLAY_REPO/sub --navigation --js --size-percent 90 --target sess-1" "$(cat "$LOG")"
+assert_contains "html passes --js" "overlay open --html $OVERLAY_REPO/sub/page.html --cwd $OVERLAY_REPO/sub --navigation --js --target sess-1" "$(cat "$LOG")"
 : > "$LOG"
 
 result=$(run_overlay "$OVERLAY_REPO/sub" html page.html)
@@ -931,7 +931,7 @@ assert_not_contains "html without the flag keeps JavaScript off" "navigation --j
 : > "$LOG"
 
 result=$(run_overlay "$OVERLAY_REPO" url http://localhost:5173/ --js)
-assert_contains "url passes the url and --js" "overlay open --url http://localhost:5173/ --js --size-percent 90 --target sess-1" "$(cat "$LOG")"
+assert_contains "url passes the url and --js" "overlay open --url http://localhost:5173/ --js --target sess-1" "$(cat "$LOG")"
 : > "$LOG"
 
 result=$(AGTERMCTL_OPEN_ERROR="overlay already open" run_overlay "$OVERLAY_REPO" url https://example.com/)

@@ -1,13 +1,13 @@
 ---
 name: overlay
-description: Open a local HTML file or a URL in an agterm overlay floating over the current session. Activates on "open <file.html> in an overlay", "show <file.html> in agterm", "open <url> in an overlay". Markdown files and plans open with the webrev skill instead. Only for viewing inside agterm; running programs or any other terminal control belongs to the agterm skill.
+description: Open a local HTML file or a URL in an agterm overlay that fills the current session. Activates on "open <file.html> in an overlay", "show <file.html> in agterm", "open <url> in an overlay". Markdown files and plans open with the webrev skill instead. Only for viewing inside agterm; running programs or any other terminal control belongs to the agterm skill.
 argument-hint: "[file.html | url] [--js]"
 allowed-tools: Bash
 ---
 
 # Open in an agterm Overlay
 
-Show an HTML file or a URL in a floating overlay over this session. The overlay
+Show an HTML file or a URL in an overlay that fills this session. The overlay
 takes keyboard focus and closes on Cmd-W or its close button; the session
 underneath is untouched.
 

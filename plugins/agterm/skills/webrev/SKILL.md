@@ -29,8 +29,8 @@ user. Options, placed after the file:
 - `--fit` for a short draft (a commit message, a comment, a short PR body): the panel is sized to the
   text. If it fails because the session is presented from another Mac (`--width/--height are not
   supported`), run again without it.
-- `--size N` for another percent; `--pane left|right` to cover one split pane at full size. Neither
-  combines with `--fit`.
+- The page fills the session by default. `--size N` floats it at N percent instead; `--pane left|right`
+  fills one split pane. Neither combines with `--fit`.
 - `--title "<what it is>"` when the file is a temp file holding generated content, for example
   `--title "PR description: add retries"`. Annotation records keep the real path.
 - `--notes <cards.json>` pins Claude's own cards to lines: questions for the user, remarks, and notes on what

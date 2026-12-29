@@ -145,7 +145,7 @@ Writing style for technical communication.
 
 ### [agterm](plugins/agterm)
 
-Helpers for [agterm](https://github.com/umputun/agterm): review a plan, a document or Claude's last reply on a page you can annotate, open HTML files and URLs in an overlay (a panel floating over the current session that closes on Cmd-W or its close button), hand a plan or a task off to a fresh session, and chat with Codex in the other pane.
+Helpers for [agterm](https://github.com/umputun/agterm): review a plan, a document or Claude's last reply on a page you can annotate, open HTML files and URLs in an overlay (it fills the current session, closes on Cmd-W or its close button, and Cmd-Shift-J hides or shows it), hand a plan or a task off to a fresh session, and chat with Codex in the other pane.
 
 ```
 /plugin install agterm@parmaster-claude-dlc
@@ -269,13 +269,13 @@ Four custom commands for agterm's `~/.config/agterm/keymap.conf`. Three open an 
 **Backlog Dashboard** builds the `planning` plugin's backlog dashboard for the session's repo and opens it. It needs the `planning` plugin from this marketplace, `git` and `jq`. In a folder with no backlog it shows the reason as a short message.
 
 ```
-command "Backlog Dashboard" cmd+shift+b cd "$AGT_SESSION_PWD" && f=$(bash ~/.claude/plugins/marketplaces/parmaster-claude-dlc/plugins/planning/scripts/backlog-dashboard.sh 2>&1) && { agtermctl session overlay open --html "$f" --cwd "$(dirname "$f")" --navigation --js --size-percent 90 --target "$AGT_SESSION_ID" --socket "$AGT_SOCKET"; exit; }; agtermctl session hud "${f:-Backlog Dashboard failed}" --hide-after 4 --target "$AGT_SESSION_ID" --socket "$AGT_SOCKET"
+command "Backlog Dashboard" cmd+shift+b cd "$AGT_SESSION_PWD" && f=$(bash ~/.claude/plugins/marketplaces/parmaster-claude-dlc/plugins/planning/scripts/backlog-dashboard.sh 2>&1) && { agtermctl session overlay open --html "$f" --cwd "$(dirname "$f")" --navigation --js --target "$AGT_SESSION_ID" --socket "$AGT_SOCKET"; exit; }; agtermctl session hud "${f:-Backlog Dashboard failed}" --hide-after 4 --target "$AGT_SESSION_ID" --socket "$AGT_SOCKET"
 ```
 
 **Glow Selection** opens the selected file path in `glow`. With nothing selected it uses the clipboard.
 
 ```
-command "Glow Selection" cmd+shift+g f=$AGT_SELECTION; [ -n "$f" ] || f=$(pbpaste); f=$(printf %s "$f" | head -1 | sed 's/^[[:space:]`]*//; s/[[:space:]`]*$//' | cut -c1-200); cd "$AGT_SESSION_PWD" && [ -f "$f" ] && { agtermctl session overlay open "zsh -lc 'glow -p \"\$1\"' glow $(printf %q "$f")" --cwd "$AGT_SESSION_PWD" --size-percent 90 --target "$AGT_SESSION_ID" --socket "$AGT_SOCKET"; exit; }; agtermctl session hud "Glow Selection: no such file: $f" --hide-after 4 --target "$AGT_SESSION_ID" --socket "$AGT_SOCKET"
+command "Glow Selection" cmd+shift+g f=$AGT_SELECTION; [ -n "$f" ] || f=$(pbpaste); f=$(printf %s "$f" | head -1 | sed 's/^[[:space:]`]*//; s/[[:space:]`]*$//' | cut -c1-200); cd "$AGT_SESSION_PWD" && [ -f "$f" ] && { agtermctl session overlay open "zsh -lc 'glow -p \"\$1\"' glow $(printf %q "$f")" --cwd "$AGT_SESSION_PWD" --target "$AGT_SESSION_ID" --socket "$AGT_SOCKET"; exit; }; agtermctl session hud "Glow Selection: no such file: $f" --hide-after 4 --target "$AGT_SESSION_ID" --socket "$AGT_SOCKET"
 ```
 
 **Webrev Selection** opens the selected file path in the `webrev` page, without Claude. With nothing selected it uses the clipboard. No agent reads the notes, so when you submit any, they go to the clipboard to paste into a session. It needs the `agterm` plugin from this marketplace. The `PATH` puts Homebrew first because agterm's GUI `PATH` finds macOS's older `/usr/bin/python3` (3.9) first. Claude Code's `env` doesn't reach key commands, and neither does `~/.zshrc`. The command runs webrev through `zsh -c`, which reads `~/.zshenv`, so to use your own page colors there, export `WEBREV_BACKGROUND` and `WEBREV_FOREGROUND` (`#rrggbb`) in `~/.zshenv`.

@@ -11,7 +11,7 @@ Umputun).
 
 ## What it does
 
-- **Notes.** webrev opens a markdown or text file as a page at 95% of the session. Click a paragraph, table row
+- **Notes.** webrev opens a markdown or text file as a page that fills the session. Click a paragraph, table row
   or code line to attach a note, or add a note for the whole file, then press Submit (`q`). Claude gets the notes
   with their source lines. It answers the questions, applies the rest, and reopens the page until you submit
   with no notes.

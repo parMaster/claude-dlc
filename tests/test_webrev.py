@@ -225,14 +225,17 @@ class TestReview(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             doc = Path(d) / "a.md"
             doc.write_text("x\n", encoding="utf-8")
-            for pane, has, lacks in (("right", ["--pane", "right"], "--size-percent"), (None, ["--size-percent", "60"], "--pane")):
+            cases = (("right", 60, ["--pane", "right"], ["--size-percent"]), (None, 60, ["--size-percent", "60"], ["--pane"]),
+                     (None, None, ["--target", "S"], ["--size-percent", "--pane"]))
+            for pane, size, has, lacks in cases:
                 with mock.patch.dict(os.environ, {"AGTERM_SESSION_ID": "S"}), \
                         mock.patch.object(webrev, "agtermctl", return_value=done(1, "", "boom")) as m:
-                    self.assertEqual(webrev.review(doc, ReviewOptions(pane, None, "", 60)), 1)
+                    self.assertEqual(webrev.review(doc, ReviewOptions(pane, None, "", size)), 1)
                 args = list(m.call_args.args)
                 i = args.index(has[0])
                 self.assertEqual(args[i:i + 2], has)
-                self.assertNotIn(lacks, args)
+                for flag in lacks:
+                    self.assertNotIn(flag, args)
 
     def test_review_open_args_fit(self) -> None:
         cases = (("draft.txt", "fix(x): subject\n\nbody line\n", ["--width", "842", "--height", "170"]),

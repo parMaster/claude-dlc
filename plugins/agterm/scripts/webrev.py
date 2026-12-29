@@ -95,7 +95,8 @@ class ReviewOptions:
     pane: str | None = None
     output: Path | None = None
     title: str = ""
-    size: int = 95
+    # percent of the session for a floating panel, None to fill the session
+    size: int | None = None
     fit: bool = False
     notes: Path | None = None
 
@@ -430,7 +431,7 @@ def review(file: Path, opts: ReviewOptions) -> int:
     elif opts.fit:
         width, height = fit_size(file.read_text(encoding="utf-8"), doc_kind(file))
         cmd += ["--size-percent", "95", "--width", str(width), "--height", str(height)]
-    else:
+    elif opts.size is not None:
         cmd += ["--size-percent", str(opts.size)]
     res = agtermctl(*cmd)
     if res.returncode != 0:
@@ -656,7 +657,7 @@ def main() -> int:
     p_review.add_argument("--pane", choices=["left", "right"])
     p_review.add_argument("--output", type=Path, help="backup file for the outcome, read when the waiter gave up")
     p_review.add_argument("--title", default="", help="header title instead of the file name, for generated content")
-    p_review.add_argument("--size", type=size_percent, help="overlay size in percent, 1..100 (default 95)")
+    p_review.add_argument("--size", type=size_percent, help="float the overlay at this percent of the session, 1..100 (default: fill the session)")
     p_review.add_argument("--fit", action="store_true", help="size the overlay for a short draft: 80 columns wide, as tall as its text")
     p_review.add_argument("--notes", type=Path, help="JSON array of cards to pin to lines; the result is then JSON")
     p_wait = sub.add_parser("wait", help="wait again on a page that is still open")
@@ -680,8 +681,7 @@ def main() -> int:
         return 1
     try:
         if args.cmd == "review":
-            size = 95 if args.size is None else args.size
-            return review(args.file or latest_plan(), ReviewOptions(args.pane, args.output, args.title, size, args.fit, args.notes))
+            return review(args.file or latest_plan(), ReviewOptions(args.pane, args.output, args.title, args.size, args.fit, args.notes))
         if args.cmd == "wait":
             return wait(args.page_id, args.pane, args.output)
         if args.cmd == "result":

@@ -4,6 +4,13 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## agterm 4.1.0 - 2026-12-30
+
+- webrev, annotate and the overlay skill open pages that fill the session, with no margins around them. Before,
+  they floated at 95% or 90%. webrev's `--size N` still floats a page, and `--fit` still sizes a short draft.
+- The README's Backlog Dashboard and Glow Selection keys do the same. To change your own keys, delete
+  `--size-percent 90` from those lines in `keymap.conf`.
+
 ## global-rules - style reminder 2.8.1 - 2026-12-29
 - "Don't pad it addition" tryouts - supposed to stop 4.6 disgusting practice to pad all the answers until they're the whole screen of bullshit.
 
