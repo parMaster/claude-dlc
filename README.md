@@ -159,13 +159,14 @@ Helpers for [agterm](https://github.com/umputun/agterm): review a plan, a docume
 | [`handoff`](plugins/agterm/skills/handoff/SKILL.md) | Sends a plan from `docs/plans/` to a fresh agterm session on Claude or Codex. Explicit-only: `/agterm:handoff [plan-file]`. |
 | [`spawn-session`](plugins/agterm/skills/spawn-session/SKILL.md) | Sends an arbitrary task to a fresh agterm session on Claude or Codex. Also triggers from natural language ("spawn a new session for this"). |
 | [`sidebar-panel`](plugins/agterm/skills/sidebar-panel/SKILL.md) | Docks a panel at the bottom of the sidebar in every open window: an inbox of pushed branches with their CI state, above the usage limits. See [Sidebar panel](#sidebar-panel). Explicit-only: `/agterm:sidebar-panel`, so its description costs no context. |
+| [`tasks`](plugins/agterm/skills/tasks/SKILL.md) | Sets up and opens a list of all your tasks in a sidebar row of its own, with a shortcut. See [Tasks](#tasks). Explicit-only: `/agterm:tasks`. |
 | [`mailbox-chat`](plugins/agterm/skills/mailbox-chat/SKILL.md) | A live back-and-forth with the agent in the other pane of the split, usually Codex, through agterm's pane mailboxes. Triggers on "ask codex …", "discuss this with codex", "get a second opinion from codex", "chat with claude" and similar. With no Codex beside it, Claude opens the split and starts one. `/planning:review-plan` uses it to have Codex review a plan. See [Mailbox chat](#mailbox-chat) for the one-time setup. |
 
 `handoff` and `spawn-session` open the new session as an agterm companion of the calling session (`agtermctl session new --parent`), so it sits indented under its parent in the sidebar with a purple icon. Claude hand-off sessions start in auto mode, or accept-edits when an org setting turns auto mode off. Hand-off sessions are flagged (`agtermctl session flag on`) so in-flight work shows up in agterm's flagged view.
 
 A Claude session started by `handoff` or `spawn-session` knows which session started it: its prompt ends with a plain "Spawned from Claude session <name>." line (the name comes from `ListAgents`). The line carries no instruction, so the new session messages the parent only when you tell it to. Codex sessions don't get the footer.
 
-A PreToolUse hook ([`approve-overlay`](plugins/agterm/scripts/approve-overlay.sh)) approves the `webrev`, `overlay`, `spawn-session` and `sidebar-panel` skills' own script calls, so they work in auto mode with no permission rule in settings. The hook approves only a single plain call of the plugin's `webrev.py` with `review`, `wait`, `result` or `reply`, of its `overlay.sh` with `html` or `url`, or of its `limits-panel.py` with `setup`, and stays silent for anything else. It also approves `agterm-spawn.sh` and `codex-spawn.sh` called with three or four double-quoted arguments that hold no shell metacharacters. The fourth argument may only be empty or `--model <name>`, because the script types it into the new session's shell. A saved "don't ask again" rule can't do this: the script path holds the plugin version. The handoff scripts still ask, because they start a session that edits without asking. `overlay.sh` only ever runs `agtermctl session overlay open` against `$AGTERM_SESSION_ID`, and fails with a clear message outside agterm or when an overlay is already open. It can't run arbitrary programs; use agterm's own `agterm` skill for that.
+A PreToolUse hook ([`approve-overlay`](plugins/agterm/scripts/approve-overlay.sh)) approves the `webrev`, `overlay`, `spawn-session`, `sidebar-panel` and `tasks` skills' own script calls, so they work in auto mode with no permission rule in settings. The hook approves only a single plain call of the plugin's `webrev.py` with `review`, `wait`, `result` or `reply`, of its `overlay.sh` with `html` or `url`, of its `limits-panel.py` with `setup`, or of its `tasks.py` with `setup` or `open`, and stays silent for anything else. It also approves `agterm-spawn.sh` and `codex-spawn.sh` called with three or four double-quoted arguments that hold no shell metacharacters. The fourth argument may only be empty or `--model <name>`, because the script types it into the new session's shell. A saved "don't ask again" rule can't do this: the script path holds the plugin version. The handoff scripts still ask, because they start a session that edits without asking. `overlay.sh` only ever runs `agtermctl session overlay open` against `$AGTERM_SESSION_ID`, and fails with a clear message outside agterm or when an overlay is already open. It can't run arbitrary programs; use agterm's own `agterm` skill for that.
 
 A second hook ([`git-info`](plugins/agterm/scripts/git-info.sh)) keeps a line under the session's sidebar row while Claude runs. It updates when Claude starts, after each shell command, and when a turn ends:
 
@@ -235,6 +236,44 @@ Setup adds these lines, and a rerun changes nothing that is already right. The p
 Close the panel from its header. Run the skill again to add the panel to new windows or resize it to the current rows.
 
 On a machine with only Codex, run `python3 plugins/agterm/scripts/limits-panel.py setup` from a checkout of this repo, or the command the skill gives inside Codex. Needs agterm 0.48+.
+
+#### Tasks
+
+`/agterm:tasks` sets up a list of everything you have to do, whether an agent works on it or not. After that, Cmd-Shift-K opens it from any session or window, and goes back when pressed on the list:
+
+```
+┌ New task, Enter to save. @project to pick a project   @web ┐
+└────────────────────────────────────────────────────────────┘
+6 open   2 needs me   1 waiting   2 done                 Tasks
+
+support 1
+ ○ #47  Answer the customer about the export    needs me    4m
+web 2
+ ○ #45  Button overlaps the footer on small …              50m
+ ◌ #43  New logo files from design               waiting    5h
+```
+
+- **Add a task:** type one line and press Enter. `@name` anywhere in it picks the project. Without one, the task goes to the project shown at the right, which is the last one used.
+- **Finish it:** click the circle. Click it again under "done" to reopen the task.
+- **Click a task** to set its state (left, needs me, waiting, done) and to add notes. Cmd-Enter saves a note. Addresses that start with `https://` become links.
+- **Half-written text is kept,** also when the page or agterm closes.
+
+```
+shortcut ─▶ tasks.py open ─▶ starts the server if needed ─▶ shows the row
+                                                             │
+page in the row ◀── HTTP on 127.0.0.1, with a secret ──▶ server ─▶ tasks.db
+```
+
+The tasks live in `${XDG_STATE_HOME:-~/.local/state}/claude-dlc/tasks/tasks.db`, a SQLite file that only you can read. A small local server reads and writes it. The shortcut and agterm's launch start the server, so nothing is installed in macOS. It listens on 127.0.0.1 only. Each start makes a new secret, and a request without it gets no data, so other web pages can't reach your tasks.
+
+If the page says "Not connected, press the shortcut", the server is gone. One press starts it again and opens a new row. A row with text that could not be saved stays open next to it, so you can copy the text. After a reboot, agterm may show a connection error in the row for about a second, until the server runs again.
+
+Setup adds two lines, and a rerun changes nothing that is already right:
+
+- `hooks.conf`: `on app.launched … tasks.py launched`. It reconnects the list after agterm starts.
+- `keymap.conf`: the `Tasks` command with `cmd+shift+k`. If that shortcut is taken, the command is added without one. A shortcut you change or remove stays that way.
+
+To remove the list, delete both lines and close its row. The server runs until you log out or run `pkill -f "tasks.py serve"`. Deleting the folder deletes your tasks. Needs agterm 0.50+ and `python3` 3.9+.
 
 #### Mailbox chat
 

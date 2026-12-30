@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tasks</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: var(--agterm-background, Canvas); --fg: var(--agterm-foreground, CanvasText);
+  --text: color-mix(in srgb, var(--fg) 82%, var(--bg));
+  --muted: color-mix(in srgb, var(--fg) 55%, transparent);
+  --faint: color-mix(in srgb, var(--fg) 32%, transparent);
+  --rule: color-mix(in srgb, var(--fg) 13%, transparent);
+  --surface: color-mix(in srgb, var(--fg) 5%, var(--bg));
+  --accent: var(--agterm-color-4, #3d7fd9); --needs: var(--agterm-color-3, #c99a1e);
+  --done: var(--agterm-color-2, #5fb36a); --wait: var(--agterm-color-5, #b67ad8); --link: var(--agterm-color-6, #3fb5c0);
+  --mono: "JetBrainsMono Nerd Font Mono", "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(--mono); }
+main { max-width: 920px; margin: 0 auto; padding: 0 24px 60px; }
+.top { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 20px 0 10px; }
+.capture { display: flex; align-items: center; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); }
+.capture:focus-within { border-color: var(--accent); }
+.capture input { flex: 1; min-width: 0; padding: 11px 14px; border: 0; outline: 0; background: none; color: var(--fg); font: inherit; }
+.chip { margin-right: 10px; padding: 1px 9px; border: 0; border-radius: 4px; font: 13px/1.7 var(--mono); color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.under { display: flex; gap: 18px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+.under .sp { flex: 1; }
+.tab { padding: 0; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.tab.on { color: var(--fg); text-decoration: underline; text-underline-offset: 5px; }
+.n-needs { color: var(--needs); }
+h2 { margin: 24px 0 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
+h2 span { margin-left: 8px; font-weight: 400; color: var(--faint); }
+.row { display: grid; grid-template-columns: 22px 46px 1fr auto auto; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 5px; cursor: pointer; }
+.row:hover, .row.open { background: var(--surface); }
+.row:focus-visible { outline: 1px solid var(--accent); }
+.num { color: var(--faint); font-size: 13px; }
+.t { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--fg); }
+.tag { font-size: 12px; } .age { width: 3.2em; text-align: right; font-size: 12px; color: var(--faint); }
+.needs .tag { color: var(--needs); } .waiting .tag { color: var(--wait); }
+.waiting .t { color: var(--muted); }
+.box { width: 16px; height: 16px; padding: 0; border: 1.5px solid var(--faint); border-radius: 50%; background: none; cursor: pointer; }
+.box:hover { border-color: var(--done); }
+.needs .box { border-color: var(--needs); } .waiting .box { border-style: dashed; border-color: var(--wait); }
+.done .box { border-color: var(--done); background: var(--done); }
+.done .t { color: var(--faint); text-decoration: line-through; }
+.detail { margin: 2px 0 12px 38px; padding: 10px 14px; border-left: 2px solid var(--rule); font-size: 14px; }
+.states { display: flex; gap: 6px; margin-bottom: 10px; }
+.states button, .act { padding: 2px 10px; border: 1px solid var(--rule); border-radius: 4px; background: none; color: var(--muted); font: 13px/1.6 var(--mono); cursor: pointer; }
+.states button.on { color: var(--fg); border-color: var(--accent); }
+.note { margin: 6px 0; white-space: pre-wrap; } .note time { margin-right: 10px; font-size: 12px; color: var(--faint); }
+.detail a { color: var(--link); }
+textarea { display: block; width: 100%; min-height: 58px; margin-top: 8px; padding: 8px 10px; resize: vertical; border: 1px solid var(--rule); border-radius: 4px; outline: 0; background: var(--bg); color: var(--fg); font: inherit; }
+textarea:focus { border-color: var(--accent); }
+.hint { margin-top: 5px; font-size: 12px; color: var(--faint); }
+.offline { margin-top: 10px; font-size: 13px; color: var(--needs); }
+[hidden] { display: none !important; }
+.empty { margin-top: 40px; color: var(--muted); }
+.toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); padding: 7px 14px; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); font-size: 13px; }
+.toast button { margin-left: 12px; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+</style>
+</head>
+<body hidden>
+<main>
+  <div class="top">
+    <form class="capture" id="capture">
+      <input id="new" autocomplete="off" spellcheck="false" placeholder="New task, Enter to save. @project to pick a project">
+      <span class="chip" id="chip"></span>
+    </form>
+    <div class="under" id="tabs"></div>
+    <div class="offline" id="offline" hidden></div>
+  </div>
+  <div id="list"></div>
+</main>
+<div class="toast" id="toast" hidden></div>
+<script>
+const MIN = 60, H = 60 * MIN, D = 24 * H;
+const STATES = {left: 'left', needs: 'needs me', waiting: 'waiting', done: 'done'};
+const RANK = {needs: 0, left: 1, waiting: 2, done: 3};
+const POLL = 2000, DRAFT_WAIT = 300;
+let data = null, view = 'open', openId = null, online = false, waited = false;
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const age = (t) => { const d = Date.now() / 1000 - t; return d < MIN ? 'now' : d < H ? Math.floor(d / MIN) + 'm' : d < D ? Math.floor(d / H) + 'h' : Math.floor(d / D) + 'd'; };
+const btn = (cls, text, run) => { const b = el('button', cls, text); b.type = 'button'; b.onclick = (e) => { e.stopPropagation(); run(); }; return b; };
+const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+
+let timer;
+const toast = (text, undo) => {
+  $('toast').replaceChildren(text);
+  if (undo) $('toast').append(btn('', 'Undo', () => { undo(); $('toast').hidden = true; }));
+  $('toast').hidden = false; clearTimeout(timer); timer = setTimeout(() => { $('toast').hidden = true; }, 5000);
+};
+
+// --- the server
+
+// a reload of the row keeps this storage, while the code in the address works only once
+let secret = sessionStorage.getItem('secret');
+const code = location.hash.slice(1);
+history.replaceState(null, '', location.pathname);
+
+const call = async (path, body) => {
+  const headers = {'X-Tasks-Secret': secret || ''}, signal = AbortSignal.timeout(12000);
+  const res = await fetch(path, body ? {method: 'POST', headers, signal, body: JSON.stringify(body)} : {headers, signal});
+  const answer = await res.json();
+  if (!res.ok) throw Object.assign(new Error(answer.error), {status: res.status});
+  return answer;
+};
+
+// `open` reads the title: it must not close a row whose text is nowhere else
+const dirty = new Map();
+const showTitle = () => { document.title = dirty.size ? 'Tasks (unsaved)' : online ? 'Tasks' : 'Tasks (not connected)'; };
+const setOnline = (on, why) => {
+  online = on;
+  $('offline').textContent = why || 'Not connected, press the shortcut';
+  $('offline').hidden = on;
+  if (on || waited) document.body.hidden = false;
+  showTitle();
+};
+const failed = (e) => {
+  // the server answered, but it could not do this
+  if (e.status && e.status !== 401) setOnline(false, e.message); else setOnline(false);
+};
+
+// one write at a time, so a late draft can't come back after its task was saved
+let queue = Promise.resolve();
+const send = (path, body) => { const run = queue.then(() => call(path, body)); queue = run.catch(() => {}); return run; };
+
+const refresh = async () => {
+  try {
+    if (!secret) {
+      if (!code) throw new Error();
+      secret = (await call('/api/session', {code})).secret;
+      sessionStorage.setItem('secret', secret);
+    }
+    const got = await call('/api/tasks?have=' + (data ? data.mark : ''));
+    const first = !data;
+    if (got.tasks) data = got;
+    if (!online) setOnline(true);
+    if (first) start();
+    draw();
+    for (const name of dirty.keys()) saveDraft(name);
+  } catch (e) { failed(e); }
+};
+const poll = async () => { await refresh(); setTimeout(poll, POLL); };
+
+// --- half-written text
+
+const drafts = {}, waits = {};
+const saveDraft = async (name) => {
+  clearTimeout(waits[name]);
+  const text = drafts[name] || '';
+  try {
+    await send('/api/draft', {name, text});
+    if ((drafts[name] || '') === text) dirty.delete(name);
+    showTitle();
+  } catch (e) { failed(e); }
+};
+const typed = (name, text) => {
+  drafts[name] = text; dirty.set(name, true); showTitle();
+  clearTimeout(waits[name]); waits[name] = setTimeout(() => saveDraft(name), DRAFT_WAIT);
+};
+
+// Save a finished text. Its field is free for the next one at once; on a failure the text comes back.
+const attempts = {};
+const submit = async (name, field, path, body) => {
+  const text = field.value;
+  // the same text sent again keeps its key, so a lost answer can't make it twice
+  const key = attempts[name] && attempts[name].text === text ? attempts[name].key : newKey();
+  attempts[name] = {text, key};
+  clearTimeout(waits[name]);
+  field.value = ''; drafts[name] = ''; dirty.set(name, true); showTitle();
+  try {
+    await send(path, {...body, key});
+    delete attempts[name];
+    if (!drafts[name]) dirty.delete(name);
+    showTitle(); await refresh();
+    return true;
+  } catch (e) {
+    field.value = drafts[name] = text + (field.value ? ' ' + field.value : '');
+    failed(e); showChip();
+    return false;
+  }
+};
+
+// --- the list
+
+const set = async (t, state) => {
+  const was = t.state;
+  try { await send('/api/state', {task: t.id, state}); } catch (e) { return failed(e); }
+  if (state === 'done') { if (openId === t.id) openId = null; toast('#' + t.id + ' done', () => set(t, was)); }
+  await refresh();
+};
+const linked = (text) => { const out = document.createDocumentFragment(); for (const part of text.split(/(https:\/\/[^\s<>"]+)/)) { if (/^https:\/\//.test(part)) { const a = el('a', '', part); a.href = part; out.append(a); } else out.append(part); } return out; };
+
+// Nodes are reused while what they show is the same, so a redraw leaves focus, selection and typing alone.
+const nodes = new Map();
+const reuse = (key, sign, make) => {
+  const old = nodes.get(key);
+  if (old && old.sign === sign) return old.node;
+  const node = make(), focused = old && old.node === document.activeElement;
+  nodes.set(key, {sign, node, focused});
+  return node;
+};
+const place = (parent, wanted) => {
+  const keep = new Set(wanted), active = document.activeElement;
+  for (const child of [...parent.children]) if (!keep.has(child)) child.remove();
+  let at = parent.firstChild;
+  for (const node of wanted) {
+    // a field loses its focus when it moves, so the others move around it
+    if (node.contains(active)) while (at && at !== node) { const next = at.nextSibling; at.remove(); at = next; }
+    if (node === at) at = at.nextSibling; else parent.insertBefore(node, at);
+  }
+};
+
+const detail = (t) => {
+  const name = 'note:' + t.id;
+  const d = reuse('detail:' + t.id, '', () => {
+    const box = el('div', 'detail'), a = el('textarea');
+    a.placeholder = 'Add a note'; a.value = drafts[name] || '';
+    a.oninput = () => typed(name, a.value);
+    a.onkeydown = (e) => { if (e.key === 'Enter' && e.metaKey && !e.isComposing && a.value.trim()) { e.preventDefault(); submit(name, a, '/api/note', {task: t.id, text: a.value}); } };
+    box.append(el('div', 'states'), el('div', 'notes'), a, el('div', 'hint', '⌘Enter saves the note. A half-written note is kept.'));
+    return box;
+  });
+  const [states, notes] = d.children;
+  if (states.dataset.state !== t.state) {
+    states.dataset.state = t.state;
+    states.replaceChildren(...Object.entries(STATES).map(([k, text]) => btn(t.state === k ? 'on' : '', text, () => set(t, k))));
+  }
+  for (const n of t.notes.slice(notes.children.length)) { const p = el('div', 'note'), time = el('time'); time.dataset.at = n.created; p.append(time, linked(n.text)); notes.append(p); }
+  return d;
+};
+const row = (t) => {
+  const r = reuse('row:' + t.id, JSON.stringify([t.state, t.title, t.changed]), () => {
+    const r = el('div'), time = el('span', 'age'); r.tabIndex = 0; time.dataset.at = t.changed;
+    const box = btn('box', '', () => set(t, t.state === 'done' ? 'left' : 'done')); box.title = t.state === 'done' ? 'Reopen' : 'Done';
+    r.append(box, el('span', 'num', '#' + t.id), el('span', 't', t.title), el('span', 'tag', t.state === 'needs' || t.state === 'waiting' ? STATES[t.state] : ''), time);
+    r.onclick = () => { openId = openId === t.id ? null : t.id; draw(); };
+    r.onkeydown = (e) => { if (e.key === 'Enter' && e.target === r) r.click(); };
+    return r;
+  });
+  r.className = 'row ' + t.state + (openId === t.id ? ' open' : '');
+  return r;
+};
+const heading = (name, count) => reuse('group:' + name, String(count), () => { const h = el('h2', '', name); h.append(el('span', '', String(count))); return h; });
+
+const TABS = [['open', 'open', ''], ['needs', 'needs me', ' n-needs'], ['waiting', 'waiting', ''], ['done', 'done', '']];
+const tabs = TABS.map(([k]) => btn('tab', '', () => { view = k; openId = null; draw(); }));
+$('tabs').append(...tabs, el('span', 'sp'), el('span', '', 'Tasks'));
+
+const draw = () => {
+  if (!data) return;
+  const shows = (k) => (t) => k === 'open' ? t.state !== 'done' : t.state === k;
+  TABS.forEach(([k, text, cls], i) => {
+    const label = data.tasks.filter(shows(k)).length + ' ' + text;
+    if (tabs[i].textContent !== label) tabs[i].textContent = label;
+    tabs[i].className = 'tab' + (view === k ? ' on' : '') + cls;
+  });
+  // the newest task comes first, so the projects come in the order of their newest task
+  const shown = data.tasks.filter(shows(view)), wanted = [];
+  for (const name of new Set(shown.map((t) => t.project))) {
+    const mine = shown.filter((t) => t.project === name).sort((a, b) => RANK[a.state] - RANK[b.state] || b.id - a.id);
+    wanted.push(heading(name, mine.length));
+    for (const t of mine) { wanted.push(row(t)); if (openId === t.id) wanted.push(detail(t)); }
+  }
+  if (!wanted.length) wanted.push(reuse('empty', '', () => el('p', 'empty', 'Nothing here.')));
+  place($('list'), wanted);
+  for (const [key, entry] of nodes) {
+    if (entry.focused) { entry.focused = false; entry.node.focus(); }
+    if (!wanted.includes(entry.node)) nodes.delete(key);
+  }
+  for (const e of $('list').querySelectorAll('[data-at]')) { const text = age(Number(e.dataset.at)); if (e.textContent !== text) e.textContent = text; }
+  showChip();
+};
+
+// --- a new task
+
+const PROJECT = /(?:^|\s)@([\p{L}\p{N}_](?:[\p{L}\p{N}_.-]*[\p{L}\p{N}_])?)/u;
+const parse = (text) => { const m = PROJECT.exec(text); return {project: m ? m[1] : data ? data.project : '', title: (m ? text.replace(m[0], ' ') : text).replace(/\s+/g, ' ').trim()}; };
+const showChip = () => { const p = parse($('new').value).project; $('chip').textContent = p && '@' + p; };
+$('new').oninput = () => { typed('new', $('new').value); showChip(); };
+$('capture').onsubmit = async (e) => {
+  e.preventDefault(); const p = parse($('new').value); if (!p.title || !data) return;
+  if (await submit('new', $('new'), '/api/task', p)) { view = 'open'; draw(); }
+};
+
+const start = () => {
+  Object.assign(drafts, data.drafts);
+  $('new').value = drafts.new || '';
+  focusField();
+};
+// where typing goes when the page gets the focus: the note being written, else the input
+let last = null;
+addEventListener('focusin', (e) => { last = e.target; });
+const focusField = () => { (last && last.isConnected && last.tagName === 'TEXTAREA' && last.value ? last : $('new')).focus(); };
+addEventListener('focus', focusField);
+
+// a page that agterm brought back has a used code; it stays blank for a moment, because its row is replaced
+if (secret || code) poll();
+setTimeout(() => { waited = true; if (document.body.hidden) setOnline(false, $('offline').textContent); }, 4000);
+</script>
+</body>
+</html>

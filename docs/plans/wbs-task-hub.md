@@ -125,7 +125,7 @@ There is no local web server in the plugin yet. The current pages are files that
 
 ### Iteration 1: Task list
 - **Tickets:** T1, T2, T3
-- **Status:** not started
+- **Status:** done
 - **Grouping rationale:** A store without a page shows nothing, and a static page can't save a new task, so the server, the store and the page come together.
 - **What you get:** One shortcut opens the list. A new task takes one line of text and a few seconds. Tasks are grouped by project and show left, needs me, waiting for someone, or done. A task without an agent, such as "answer the customer about the export", is a normal task.
 - **Done when:** a day's interruptions can be captured and closed from the page alone, and they survive a restart of the server and of agterm.
@@ -254,3 +254,4 @@ There is no local web server in the plugin yet. The current pages are files that
 - 2026-12-30: WBS created. 8 iterations defined.
 - 2026-12-30: Codex added as a task's agent (T21, T22) in a new iteration 4; later iterations moved down by one. Jira postponed until after this epic. 9 iterations defined.
 - 2026-12-30: Iteration 1 (Task list) kicked off for planning.
+- 2026-12-30: Iteration 1 done, shipped as `/agterm:tasks` in agterm 4.2.0.

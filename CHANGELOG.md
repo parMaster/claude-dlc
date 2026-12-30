@@ -4,6 +4,18 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## agterm 4.2.0 - 2026-12-30
+
+- New skill `/agterm:tasks`: a list of all your tasks in a sidebar row of its own. A new task takes one line, and
+  each task has a project, notes and one of four states: left, needs me, waiting, done.
+- Cmd-Shift-K opens the list from any session or window, and goes back when pressed on it. Setup adds the command to
+  `keymap.conf`, without the shortcut if it is taken, and one line to `hooks.conf`.
+- Tasks, notes and half-written text are kept in a SQLite file under the state folder. A small server on 127.0.0.1
+  serves the page. The shortcut and agterm's launch start it, and a plugin update replaces it at the next press.
+- The approve hook also approves `tasks.py setup` and `tasks.py open`.
+- The code that edits `hooks.conf` and `keymap.conf` moved from `limits-panel.py` to `agterm_conf.py`. The sidebar
+  panel works as before.
+
 ## agterm 4.1.0 - 2026-12-30
 
 - webrev, annotate and the overlay skill open pages that fill the session, with no margins around them. Before,
