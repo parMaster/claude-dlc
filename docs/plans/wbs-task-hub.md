@@ -1,0 +1,256 @@
+# WBS: Task hub for agterm
+
+- **Scope source:** ad hoc, no ticket system. The idea comes from Umputun's description of his own agterm-hub, whose code is not published.
+- **Definition of Done (epic-level):** With auto mode unavailable, I can run a full day from the hub: every task shows whether it's left, done or needs me, and I open a session only when I want to.
+
+---
+
+## Why
+
+Work arrives from many sides at once: two planned queues, bug reports, customer questions, "quick" requests, and security alerts that touch a dozen repos. After a few interruptions it's hard to say what's left, what's done and what needs attention.
+
+A terminal shows sessions. The hub shows **tasks**. A task has a number, a title, a project, a state, steps, a conversation and a result. Which session does the work is a detail, and some tasks have no session at all.
+
+## The full picture
+
+```
+you ──▶ hub page (agterm overlay)
+          │  HTTP on 127.0.0.1
+          ▼
+        hub server ◀──▶ task store (SQLite) ◀── report commands ── agent sessions
+          │                                                            ▲
+          ├── opens and closes sessions ───────────────────────────────┤
+          └── message number ──▶ pane mailbox ──▶ hook wakes the agent ┘
+
+later: router (a small Claude session) decides where your text goes
+```
+
+- **The server does the mechanical work:** it stores, delivers, opens, closes, and notices silence. It uses no model.
+- **Agents report on themselves** with short commands that write to the store.
+- **A model is used only for judgment:** where a text belongs, and what an agent meant when it stopped without a report.
+
+## Scope
+
+| Ticket | Title |
+|--------|-------|
+| T1 | Task store and local server |
+| T2 | Task list page in an agterm overlay |
+| T3 | Quick capture, with or without an agent; notes, done, reopen |
+| T4 | Start an agent session from a task |
+| T5 | Report commands: `stage`, `plan`, `need`, `finish` |
+| T6 | Notice an agent that stopped, or whose session closed, without a report |
+| T7 | Deliver a reply from the hub to the right agent |
+| T8 | Refuse a stale answer; never lose the user's text |
+| T9 | Show and answer Claude Code permission prompts in the hub |
+| T10 | Show waiting `webrev` reviews in the hub |
+| T11 | One request across many repos, as a parent with one task per repo |
+| T12 | Show the CI state from the sidebar inbox on the task |
+| T13 | Close the session of a finished task |
+| T14 | Continue a finished task in a new session that reads its history |
+| T15 | Router: new task, message to an existing task, or a plain answer |
+| T16 | Router: explain a stop without a report |
+| T17 | Autopilot: take the recommended answer after a countdown |
+| T18 | GitHub list: PRs and issues that wait for the user |
+| T19 | Day summary and a progress bar based on minutes left |
+| T20 | Tell parallel tasks about each other |
+| T21 | Codex as a task's agent: start, report, notice a stop |
+| T22 | Deliver a reply to Codex, with the stale check |
+
+## Chunking Decision
+
+Tickets share an iteration when building one alone would mean a stub that the next one throws away:
+
+- **T1–T3:** a store without a page shows nothing. A static page can't save a new task, so it would be replaced as soon as capture arrives.
+- **T4–T6:** report commands have no caller until a session is started with instructions to use them. Without T6, a silent agent looks like a working one, so the list would be wrong.
+- **T7–T8:** delivery without the stale check would need its message format changed right after.
+- **T21–T22:** a Codex task that can ask but can't hear the answer still sends the user to its session.
+- **T9–T10:** both take a question that the agent asked elsewhere and show it as the same "needs you" card.
+- **T11–T12:** work across many repos ends in many CI runs, so the parent needs their states to say "done".
+- **T13–T14:** closing sessions is only safe once a closed task can continue.
+- **T15–T16:** the same session with the same rules file.
+- **T17–T20:** grouped only because they come last. They are independent; split them when they come up.
+
+Order: the earlier an iteration, the more it helps with losing track. Prompts and reviews (iteration 5) come before the router, because without auto mode the prompts are the most common interruption.
+
+```
+1 list ──▶ 2 agents report ──▶ 3 answer ──▶ 5 prompts and reviews
+                 │                 ├──▶ 4 Codex
+                 │                 ├──▶ 7 tasks outlive sessions
+                 │                 ├──▶ 8 router
+                 └──▶ 6 many repos └──▶ 9 autopilot and extras
+```
+
+**Stop points.** After 2 there is a barebone hub: the list is true, and answers still happen in the sessions. Use it for about a week before starting 3. If every session still gets opened anyway, find out why first. The epic's Definition of Done needs 1, 2, 3 and 5, and also 4 if Codex runs tasks of its own. 6–9 are worth building only if daily use asks for them.
+
+## Rules for every iteration
+
+**Permissions**
+
+- **Everything works with auto mode unavailable.** Test in manual mode with an allowlist. Auto mode may save prompts, but nothing may depend on it.
+- **The hub's own commands never prompt.** The plugin's PreToolUse hook approves them, as it does for `webrev.py` and `mailbox-chat.py`. A saved allow rule can't do it, because the script path holds the plugin version.
+- **The hub never answers a permission prompt by itself.** Only the user's click does. This also holds for autopilot.
+
+**Safety**
+
+- The server can start agents and answer prompts, so listening on 127.0.0.1 is not enough. It also needs a secret per start and a check of the `Origin` and `Host` headers, because any web page can send requests to a local port.
+- Task text can hold customer details. The store stays outside every repo, readable by the user only.
+- Text from PRs, issues and agents is untrusted. The page shows it with `textContent` or a sanitizer, and links only to `https://`.
+
+**Behavior**
+
+- The user's text is never lost, and silence never counts as success.
+- The store is the only shared state, so any part can restart in the middle of work.
+- The hub stays silent outside agterm, in Codex, and in a headless `claude -p`, unless an iteration says otherwise.
+
+**Code**
+
+- Python standard library only, and it runs on macOS system Python 3.9, like the plugin's other scripts.
+- Each iteration ships with tests in `tests/run.sh`, a version bump, a changelog entry and a README update.
+
+## What exists already
+
+| Need | Existing part in `plugins/agterm` |
+|------|-----------------------------------|
+| Start a session with a task | `agterm-spawn.sh`, `agterm-session-new.sh`, the `spawn-session` skill |
+| Wake an idle agent with a message | `Waiter` in `mailbox-chat.py` |
+| Start Codex on a task, and deliver messages to it | `codex-spawn.sh`, `Courier` in `mailbox-chat.py` |
+| Approve own commands in manual mode | `approve-overlay.sh` |
+| Questions pinned to a document | `webrev.py` |
+| Follow CI and wake the session on red | `inbox.py` |
+| Page style and markdown rendering | `assets/shared.css`, `assets/shared.js` |
+
+There is no local web server in the plugin yet. The current pages are files that the overlay opens.
+
+## Iterations
+
+### Iteration 1: Task list
+- **Tickets:** T1, T2, T3
+- **Status:** not started
+- **Grouping rationale:** A store without a page shows nothing, and a static page can't save a new task, so the server, the store and the page come together.
+- **What you get:** One shortcut opens the list. A new task takes one line of text and a few seconds. Tasks are grouped by project and show left, needs me, waiting for someone, or done. A task without an agent, such as "answer the customer about the export", is a normal task.
+- **Done when:** a day's interruptions can be captured and closed from the page alone, and they survive a restart of the server and of agterm.
+- **Watch for:**
+  - "Inbox" already names the list of pushed branches in the sidebar panel, so the hub needs another word.
+  - agterm refuses a second overlay on the same session, so the hub needs a session of its own.
+  - Decide who starts the server and restarts it after a crash or a plugin update.
+- **INVEST notes:** the largest of the early iterations. If the plan grows too big, move grouping and filters out, not capture.
+
+### Iteration 2: Agents report
+- **Tickets:** T4, T5, T6
+- **Status:** not started
+- **Grouping rationale:** Report commands have no caller until a session starts with instructions to use them. Without noticing silent agents, the list would show stopped work as running.
+- **What you get:** A button starts an agent on a task, in the task's project. Its row shows the stage in one sentence and the current step. The row turns orange when the agent asks something or stops without a report. One click opens the session, and the answer is given there.
+- **Commands:**
+  - `stage <name> '<sentence>'`: analyzing, planning, implementing, reviewing, finalizing, or waiting for something outside
+  - `plan <current> '<step>' …`: steps the user can see done, not the agent's own checklist
+  - `need '<question>' '<answer>' …`: one answer is marked as recommended
+  - `finish '<result>'`: refuses while the plan has open steps
+- **Done when:** in manual mode, a task goes from start to finish with no prompt caused by the hub, and killing its session turns the row into "needs me".
+- **Watch for:**
+  - The agent never passes a task number. The command finds the task from `AGTERM_SESSION_ID`, `AGTERM_PANE_ID` and the conversation, so a copied placeholder can't hit the wrong task.
+  - `approve-overlay.sh` approves exact shapes only. Report text contains quotes and punctuation, so decide on the input form first; `mailbox-chat.py say` uses a quoted heredoc.
+  - A plugin update during a task changes the script path that the agent was given.
+  - `agterm-session-new.sh` pins the new session under the caller's session. The server has no session, so it must name the project's session or open one.
+  - Nothing in the store or the commands may assume Claude. Each task records which agent runs it. Only Claude is supported in this iteration.
+  - `need` approves nothing. A push, a merge or a public comment still goes through the normal permission flow.
+- **INVEST notes:** needs iteration 1.
+
+### Iteration 3: Answer from the hub
+- **Tickets:** T7, T8
+- **Status:** not started
+- **Grouping rationale:** The stale check decides what a message carries, so delivery without it would be rebuilt at once.
+- **What you get:** Pick an offered answer or write your own on the task, and the agent continues. A text that could not be delivered stays visible with the reason.
+- **Design:** the mailbox carries only a message number and the text stays in the store. Before showing it, the hook checks the pane, the conversation and the number of the latest question. A "yes" to an old question goes back to the hub and never answers a new one.
+- **Done when:** replies reach an idle agent and a working one, and tests cover `/clear`, a newer question, a lost message and a closed session.
+- **Watch for:**
+  - `Waiter` takes every message of its pane. A second waiter would compete for the same mail, so extend this one.
+  - `Waiter` holds mail until the turn ends. Reaching a working agent needs a PostToolUse hook as well.
+  - Esc fires no Stop event, so after an interrupted turn mail waits until the next turn ends.
+  - Take a message and mark it delivered under one write lock, or a retry can deliver it twice.
+- **INVEST notes:** needs iteration 2. The hardest one to get right.
+
+### Iteration 4: Codex as a task's agent
+- **Tickets:** T21, T22
+- **Status:** not started
+- **Grouping rationale:** A Codex task that can ask but can't hear the answer still sends the user to its session, so reporting and delivery come together.
+- **What you get:** Pick Claude or Codex when starting a task. A Codex task reports with the same commands, takes answers from the hub, and turns orange when it needs you.
+- **Permission prompts:** the hub only shows that the session needs you, and you answer there. Answering Codex prompts from the hub is not part of this epic.
+- **Done when:** a Codex task goes from start to finish with one question answered from the hub, and a stale answer is refused.
+- **Watch for:**
+  - Test first: which hook events does Codex fire at the end of a turn and at a permission prompt? Noticing a silent stop depends on it.
+  - Codex runs commands in a sandbox, which may block writing to the store. The report commands may need an allow rule in Codex.
+  - Codex may strip the `AGTERM_*` variables from its tool commands, and the report commands find their task through them.
+  - `Courier` hands over the whole message with `codex queue`, and no hook looks at it on arrival. The stale check has to run right before that call.
+  - A nested `codex exec` fires the same hooks and must not report for the task.
+- **INVEST notes:** needs iteration 3. Can move after iteration 5 if Codex only reviews in the second pane for now.
+
+### Iteration 5: Prompts and reviews in the hub
+- **Tickets:** T9, T10
+- **Status:** not started
+- **Grouping rationale:** Both show a question the agent asked elsewhere as the same "needs you" card, and both send the answer back to where it was asked.
+- **What you get:** "Allow this command?" appears on the task with the full command and the same choices as in the session. A waiting `webrev` review appears too and opens over the hub.
+- **Done when:** a task that hits several permission prompts and one review is finished without opening its session.
+- **Watch for:**
+  - Test first: can a prompt be read reliably from the transcript and the screen, and answered with `agtermctl session type`? If not, show the prompt and link to the session.
+  - Read the prompt again right before sending a key. If it changed, send nothing, or the key could approve a different command.
+  - Show the whole command. A shortened one hides what is being approved.
+  - This covers Claude Code prompts only. Codex has its own dialogs and log format.
+- **INVEST notes:** needs iteration 3. T9 rests on an untested technique, so its size is uncertain until that test is done.
+
+### Iteration 6: Many repos at once
+- **Tickets:** T11, T12
+- **Status:** not started
+- **Grouping rationale:** A parent across many repos can only say "done" when it knows each repo's CI state.
+- **What you get:** "Update this dependency in these twelve repos" becomes one parent with twelve tasks. The parent shows how many are done, running and stuck.
+- **Done when:** a real dependency update across at least three repos runs under one parent, and one failed CI makes only that task need attention.
+- **Watch for:**
+  - Limit how many agents run at once. Each one costs usage, and in manual mode each one can ask for permission.
+  - `inbox.py` already follows CI and wakes the session on red. Read its state; don't add another watcher.
+- **INVEST notes:** needs iteration 2 only, so it can move ahead of 3 when an alert makes it urgent. It is much more comfortable after 5.
+
+### Iteration 7: Tasks outlive sessions
+- **Tickets:** T13, T14
+- **Status:** not started
+- **Grouping rationale:** Closing a session is only safe when the task can continue without it.
+- **What you get:** A finished task closes its session and moves to Done. Writing to it a day later opens a new session that first reads the task's history.
+- **Done when:** a task finished yesterday takes a follow-up and continues with the right context under the same number.
+- **Watch for:** close only sessions the hub opened, and only with the undoable close. First check that the session is not on screen, not busy, and has no typed text.
+- **INVEST notes:** needs iterations 2 and 3.
+
+### Iteration 8: Router
+- **Tickets:** T15, T16
+- **Status:** not started
+- **Grouping rationale:** Both are judgment calls made by the same small session with the same rules file.
+- **What you get:** One text field for everything. The router starts a task in the right project, passes a remark to the right task, splits a text with several requests, or answers a question. It also reads the last words of an agent that stopped and says whether that was a question or a result.
+- **Done when:** on a saved set of real texts, it routes well enough that correcting it is rare. Set the number in the plan.
+- **Watch for:**
+  - It is not an orchestrator. It doesn't plan tasks, split them for agents or check results.
+  - It never passes on an approval. "Yes, push it" is placed on the matching task, and the user sends it.
+  - Text written on an open task goes straight to its agent and skips the router.
+  - Choose the model by measuring on the saved set, for speed as well as correctness.
+- **INVEST notes:** needs iteration 3. Until then the user picks the project by hand, which may turn out to be enough.
+
+### Iteration 9: Autopilot and extras
+- **Tickets:** T17, T18, T19, T20
+- **Status:** not started
+- **Grouping rationale:** Grouped only because they come last. They are independent of each other.
+- **What you get:** A countdown that takes the recommended answer, a list of PRs and issues to start tasks from, a summary of the day, a progress bar, and notes between parallel tasks on one machine.
+- **Done when:** decided for each ticket after the split.
+- **Watch for:**
+  - Autopilot answers only `need` questions and reviews. It is a hub feature and works without auto mode.
+  - A recommended answer can be "merge it". Autopilot is off by default, is switched on per task, and marks each answer it gave.
+  - The author's first progress bar counted finished steps and stood still most of the time. Minutes left, reported by the agent, worked better.
+- **INVEST notes:** fails "Small" as one iteration. Split it into single tickets before planning.
+
+## Out of scope
+
+- A phone version.
+- Answering Codex permission prompts from the hub.
+- Jira integration. It is postponed until after this epic.
+- GitLab and chat tools as sources of tasks.
+- Sharing the hub between people or machines.
+
+## Progress Log
+- 2026-12-30: WBS created. 8 iterations defined.
+- 2026-12-30: Codex added as a task's agent (T21, T22) in a new iteration 4; later iterations moved down by one. Jira postponed until after this epic. 9 iterations defined.
+- 2026-12-30: Iteration 1 (Task list) kicked off for planning.
