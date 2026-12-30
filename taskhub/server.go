@@ -410,7 +410,14 @@ func (s *server) write(r *http.Request) (any, error) {
 	ctx := context.WithoutCancel(r.Context())
 	switch r.URL.Path {
 	case "/api/task":
-		id, err := s.store.addTask(ctx, body.Key, body.Title, body.Project)
+		var folder string
+		if body.Folder != "" {
+			var err error
+			if folder, err = typedFolder(body.Folder); err != nil {
+				return nil, err
+			}
+		}
+		id, err := s.store.addTask(ctx, body.Key, body.Title, body.Project, folder)
 		return object{"id": id}, err
 	case "/api/note":
 		var text string
@@ -423,7 +430,12 @@ func (s *server) write(r *http.Request) (any, error) {
 	case "/api/draft":
 		return object{}, s.store.saveDraft(ctx, body.Name, body.Text)
 	case "/api/folder":
-		return object{}, s.setFolder(ctx, body.Project, body.Folder)
+		folder, err := typedFolder(body.Folder)
+		if err != nil {
+			return nil, err
+		}
+		project, err := s.store.moveTask(ctx, body.Task, folder)
+		return object{"project": project}, err
 	case "/api/start":
 		return object{}, s.startTask(ctx, body.Task)
 	case "/api/open":
@@ -462,6 +474,9 @@ func (h *hub) serve(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = st.db.Close() }()
+	if err := st.freeFirstProject(ctx); err != nil {
+		return err
+	}
 	s, err := newServer(ctx, st, version, h.codeLife)
 	if err != nil {
 		return err

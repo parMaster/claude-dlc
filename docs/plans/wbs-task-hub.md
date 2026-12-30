@@ -57,6 +57,7 @@ later: router (a small Claude session) decides where your text goes
 | T22 | Deliver a reply to Codex, with the stale check |
 | T23 | Move the task list from Python to one Go binary |
 | T24 | Report command `plan`: the steps of a task, and which one it is at |
+| T25 | Take the project from the folder |
 
 ## Chunking Decision
 
@@ -77,11 +78,11 @@ Tickets share an iteration when building one alone would mean a stub that the ne
 Order: the earlier an iteration, the more it helps with losing track. Prompts and reviews (iteration 5) come before the router, because without auto mode the prompts are the most common interruption.
 
 ```
-1 list ──▶ 1b Go port ──▶ 2a agents report ──▶ 2b steps and silence ──▶ 3 answer ──▶ 5 prompts and reviews
-                                                       │                   ├──▶ 4 Codex
-                                                       │                   ├──▶ 7 tasks outlive sessions
-                                                       │                   ├──▶ 8 router
-                                                       └──▶ 6 many repos   └──▶ 9 autopilot and extras
+1 list ──▶ 1b Go port ──▶ 2a agents report ──▶ 2b steps and silence ──▶ 2c project from folder ──▶ 3 answer ──▶ 5 prompts and reviews
+                                                       │                                              ├──▶ 4 Codex
+                                                       │                                              ├──▶ 7 tasks outlive sessions
+                                                       │                                              ├──▶ 8 router
+                                                       └──▶ 6 many repos                              └──▶ 9 autopilot and extras
 ```
 
 **Real use starts after 2a.** From then on, the rest of this epic is built through the hub itself. If every session still gets opened anyway, find out why before starting 3. The epic's Definition of Done needs 1, 1b, 2a, 2b, 3 and 5, and also 4 if Codex runs tasks of its own. 6–9 are worth building only if daily use asks for them.
@@ -189,6 +190,18 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 - **Done when:** killing the session of a running task turns its row into "needs me", and so does an agent that ends its turn without a report.
 - **Watch for:** a turn can end while something still runs in the background, such as tests. That is not silence yet.
 - **INVEST notes:** needs iteration 2a. The first one to be built through the hub.
+
+### Iteration 2c: Project from the folder
+- **Tickets:** T25
+- **Status:** done
+- **Grouping rationale:** Ungrouped, stands alone. It comes right after 2b, because the first real task already landed in the wrong project.
+- **What you get:** Give a task a folder, and the hub finds the project from it. The task's group in the list and its agterm workspace then match the folder.
+- **Done when:** a new task that gets only the folder of a repo shows up under that repo's project, and its session opens in that project's workspace.
+- **Watch for:**
+  - Today the link goes one way, from a project's name to its folder. A task added without a project falls into "general", and the folder typed on it becomes the folder of "general".
+  - The user's store already has "general" pointing at a repo's folder. Decide how that gets corrected.
+  - A folder may already belong to a project with another name, and two repos can have the same folder name.
+- **INVEST notes:** clean. Needs iteration 2a only.
 
 ### Iteration 3: Answer from the hub
 - **Tickets:** T7, T8
@@ -298,3 +311,5 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 - 2026-12-30: Iteration 2a done: `taskhub` 0.2.0 starts Claude on a task and shows its reports. It needs agterm plugin 4.4.0.
 - 2026-12-30: Iteration 2b (Steps and silence) kicked off for planning.
 - 2026-12-30: Iteration 2b done: `taskhub` 0.3.0 shows a task's steps and notices an agent that went silent. It needs agterm plugin 4.5.0.
+- 2026-12-30: Iteration 2c (project from the folder, T25) added, to be done right after 2b.
+- 2026-12-30: Iteration 2c done: in `taskhub` 0.4.0 a folder leads to its project, and "general" has no folder any more.

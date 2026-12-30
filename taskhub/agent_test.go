@@ -61,7 +61,7 @@ func newAgent(t *testing.T) *agentBox {
 	b.ok(os.Mkdir(b.folder, privateDir))
 	b.info, _ = b.start()
 	b.post(b.info, "/api/task", object{"key": "a", "title": "Fix it", "project": "web"})
-	b.post(b.info, "/api/folder", object{"project": "web", "folder": "~/my web"})
+	b.post(b.info, "/api/folder", object{"task": 1, "folder": "~/my web"})
 	return b
 }
 
@@ -217,7 +217,7 @@ func TestTheAgentOfATestBuildReportsToItsStore(t *testing.T) {
 	t.Setenv(dataVariable, b.data)
 	b.info, _ = b.start()
 	b.post(b.info, "/api/task", object{"key": "a", "title": "Try it", "project": "web"})
-	b.post(b.info, "/api/folder", object{"project": "web", "folder": b.folder})
+	b.post(b.info, "/api/folder", object{"task": 1, "folder": b.folder})
 	b.post(b.info, "/api/start", object{"task": 1})
 	// the session gets nothing of this environment
 	b.unset(dataVariable)
@@ -250,17 +250,73 @@ func TestTheFirstStartAsksForTheFolder(t *testing.T) {
 	b.refuse("/api/start", object{"task": 2}, "no folder")
 	for folder, why := range map[string]string{"~/nowhere": "no folder ~/nowhere", "relative": "full path", "": "full path",
 		filepath.Join(b.dir, "app.json"): "no folder"} {
-		b.refuse("/api/folder", object{"project": "api", "folder": folder}, why)
+		b.refuse("/api/folder", object{"task": 2, "folder": folder}, why)
 	}
 	equal(t, "sessions", len(b.opened()), 0)
-	b.post(b.info, "/api/folder", object{"project": "api", "folder": " ~/my web/ "})
-	equal(t, "folders", b.tasks(b.info).Folders, map[string]string{"web": "~/my web", "api": "~/my web"})
+	b.dirs("my api")
+	equal(t, "project", b.post(b.info, "/api/folder", object{"task": 2, "folder": " ~/my api/ "}).Project, "api")
+	equal(t, "folders", b.tasks(b.info).Folders, map[string]string{"web": "~/my web", "api": "~/my api"})
 	b.post(b.info, "/api/start", object{"task": 2})
 	equal(t, "sessions", len(b.opened()), 1)
 
 	// a folder that went away since is named
 	b.ok(os.Remove(b.folder))
 	b.refuse("/api/start", object{"task": 1}, "~/my web doesn't exist")
+}
+
+func TestANewTaskGoesToTheProjectOfItsFolder(t *testing.T) {
+	b := newAgent(t)
+	b.dirs("src/shop/.git", "src/shop/api")
+	b.calls("")
+	b.post(b.info, "/api/draft", object{"name": "new", "text": "half"})
+	b.refuse("/api/task", object{"key": "b", "title": "t", "folder": "~/src/shpo"}, "no folder ~/src/shpo")
+	equal(t, "tasks and drafts after a refusal", []int{len(b.tasks(b.info).Tasks), len(b.tasks(b.info).Drafts)}, []int{1, 1})
+	for range 2 {
+		equal(t, "number", b.post(b.info, "/api/task", object{"key": "b", "title": "t", "folder": "~/src/shop/api"}).ID, 2)
+	}
+	got := b.tasks(b.info)
+	equal(t, "project", got.Tasks[0].Project, "shop")
+	equal(t, "folders", got.Folders, map[string]string{"web": "~/my web", "shop": "~/src/shop"})
+
+	b.post(b.info, "/api/start", object{"task": 2})
+	want := "--workspace-name shop --create-workspace --cwd " + filepath.Join(b.dir, "home", "src", "shop") + " "
+	if calls := strings.Join(b.calls(""), "\n"); !strings.Contains(calls, want) {
+		t.Errorf("%q is missing in:\n%s", want, calls)
+	}
+}
+
+func TestATaskWithoutAProjectMovesToItsFolder(t *testing.T) {
+	b := newAgent(t)
+	b.dirs("shop/.git")
+	b.post(b.info, "/api/task", object{"key": "b", "title": "t", "project": firstProject})
+	b.refuse("/api/start", object{"task": 2}, "no folder")
+	equal(t, "project", b.post(b.info, "/api/folder", object{"task": 2, "folder": "~/shop"}).Project, "shop")
+	b.post(b.info, "/api/start", object{"task": 2})
+	equal(t, "sessions", len(b.opened()), 1)
+	equal(t, "folders", b.tasks(b.info).Folders, map[string]string{"web": "~/my web", "shop": "~/shop"})
+	status, _ := b.request(b.info, http.MethodPost, "/api/folder", `{"task": 9, "folder": "~/shop"}`, nil)
+	equal(t, "a task that is not there", status, http.StatusBadRequest)
+}
+
+func TestTheServerTakesTheFolderFromTheFirstProject(t *testing.T) {
+	b := newSandbox(t)
+	b.dirs("shop/.git")
+	b.store(migrations())
+	b.sql(`INSERT INTO tasks (key, title, project, state, created, changed) VALUES
+			('a', 't', 'general', 'left', 1, 1), ('b', 't', 'general', 'left', 1, 1), ('c', 't', 'web', 'left', 1, 1)`,
+		"INSERT INTO starts (task, agent, session, created) VALUES (1, 'claude', 's', 1), (2, 'claude', '', 1), (3, 'claude', 's', 1)")
+	for _, folder := range []string{"shop", "gone"} {
+		b.sql("INSERT INTO projects (name, folder) VALUES ('general', '" + filepath.Join(os.Getenv("HOME"), folder) + "')")
+		// the second start finds nothing to do
+		for range 2 {
+			info, kill := b.start()
+			got := b.tasks(info)
+			equal(t, "projects", []string{got.Tasks[2].Project, got.Tasks[1].Project, got.Tasks[0].Project},
+				[]string{"shop", "general", "web"})
+			equal(t, "folders", got.Folders, map[string]string{"shop": "~/shop"})
+			kill()
+		}
+	}
 }
 
 func TestFoldersOfOpenSessionsAreSuggested(t *testing.T) {

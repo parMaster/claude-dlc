@@ -302,7 +302,7 @@ func (b *sandbox) read(path string) string {
 
 func (b *sandbox) write(path, text string) {
 	b.Helper()
-	b.ok(os.WriteFile(path, []byte(text), privateFile))
+	b.ok(os.WriteFile(path, []byte(text), privateFile)) //nolint:gosec // a file of the test
 }
 
 // process prepares a run of the binary in a process of its own, which ends with the test.
@@ -374,8 +374,8 @@ func (b *sandbox) request(info serverInfo, method, path, body string, headers ma
 
 // posted is what the server answers to a write.
 type posted struct {
-	Code, Secret string
-	ID           int64
+	Code, Secret, Project string
+	ID                    int64
 }
 
 // post sends a write that must succeed and returns the answer.

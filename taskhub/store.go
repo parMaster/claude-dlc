@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -16,6 +18,7 @@ import (
 )
 
 const (
+	// The place of the tasks without a project. It never has a folder.
 	firstProject = "general"
 	busyTimeout  = 10 * time.Second
 
@@ -25,7 +28,11 @@ const (
 	errNoTask = userError("This session has no task. Only a session that the task list started can report.")
 )
 
-var draftName = regexp.MustCompile(`^(?:new|note:\d{1,15})$`)
+var (
+	draftName = regexp.MustCompile(`^(?:new|note:\d{1,15})$`)
+	// The page doesn't take these as a part of @name.
+	notInName = regexp.MustCompile(`[^\p{L}\p{N}_.-]+`)
+)
 
 // migrations each move the store up by one version. Never change one that was released; add the next.
 func migrations() [][]string {
@@ -284,15 +291,25 @@ func needTask(ctx context.Context, tx *sql.Tx, id int64) error {
 	return err
 }
 
-// addTask returns the task's number. A repeated key returns the task it made the first time.
-func (s *store) addTask(ctx context.Context, key, title, project string) (int64, error) {
-	if err := trimmed(map[string]*string{"key": &key, "title": &title, "project": &project}); err != nil {
+// addTask returns the task's number. A folder decides on the project, if one is given.
+// A repeated key returns the task it made the first time.
+func (s *store) addTask(ctx context.Context, key, title, project, folder string) (int64, error) {
+	needed := map[string]*string{"key": &key, "title": &title}
+	if folder == "" {
+		needed["project"] = &project
+	}
+	if err := trimmed(needed); err != nil {
 		return 0, err
 	}
 	var id int64
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, "SELECT id FROM tasks WHERE key = ?", key).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
+			if folder != "" {
+				if project, err = projectOf(ctx, tx, folder, ""); err != nil {
+					return err
+				}
+			}
 			at := now()
 			err = tx.QueryRowContext(ctx, `INSERT INTO tasks (key, title, project, state, created, changed)
 				VALUES (?, ?, ?, 'left', ?, ?) RETURNING id`, key, title, project, at, at).Scan(&id)
@@ -488,16 +505,140 @@ func addAgents(ctx context.Context, tx *sql.Tx, byID map[int64]*task) error {
 	})
 }
 
-// setFolder remembers where a project lives.
-func (s *store) setFolder(ctx context.Context, project, folder string) error {
-	if err := trimmed(map[string]*string{"the project's name": &project, "folder": &folder}); err != nil {
+// --- the project of a folder
+
+// moveTask puts a task into the project of a folder, and returns that project.
+func (s *store) moveTask(ctx context.Context, id int64, folder string) (string, error) {
+	var project string
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, "SELECT project FROM tasks WHERE id = ?", id).Scan(&project)
+		if errors.Is(err, sql.ErrNoRows) {
+			return badRequestError("no such task")
+		}
+		if err != nil {
+			return err
+		}
+		if project, err = projectOf(ctx, tx, folder, project); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE tasks SET project = ? WHERE id = ?", project, id)
 		return err
-	}
+	})
+	return project, err
+}
+
+// freeFirstProject takes away a folder that an older version gave to the first project.
+// The tasks that had a session there go to the project of that folder.
+func (s *store) freeFirstProject(ctx context.Context) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO projects (name, folder) VALUES (?, ?)", project, folder)
+		var folder string
+		err := tx.QueryRowContext(ctx, "SELECT folder FROM projects WHERE name = ?", firstProject).Scan(&folder)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if isDir(folder) {
+			project, err := projectOf(ctx, tx, folder, "")
+			if err != nil {
+				return err
+			}
+			_, err = tx.ExecContext(ctx, `UPDATE tasks SET project = ? WHERE project = ?
+				AND EXISTS (SELECT 1 FROM starts WHERE task = tasks.id AND session != '')`, project, firstProject)
+			if err != nil {
+				return err
+			}
+		}
+		_, err = tx.ExecContext(ctx, "DELETE FROM projects WHERE name = ?", firstProject)
 		return err
 	})
 }
+
+// projectOf returns the project that lives in a folder or in the root of its repo. When there is none, one gets that root:
+// own, the project of the task that the folder was given for, if it needs a folder, or else one named after the root.
+func projectOf(ctx context.Context, tx *sql.Tx, folder, own string) (string, error) {
+	var names []string
+	folders := map[string]string{}
+	err := each(ctx, tx, `SELECT name, folder FROM projects
+		ORDER BY (SELECT max(id) FROM tasks WHERE project = projects.name) DESC, name`, func(rows *sql.Rows) error {
+		var name, at string
+		if err := rows.Scan(&name, &at); err != nil {
+			return err
+		}
+		if name != firstProject {
+			names, folders[name] = append(names, name), at
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	root := repoRoot(folder)
+	for _, wanted := range []string{folder, root} {
+		// several projects may share a folder in a store of an older version
+		for _, name := range append([]string{own}, names...) {
+			if sameFolder(folders[name], wanted) {
+				return name, nil
+			}
+		}
+	}
+	// a project whose folder is gone has moved
+	free := func(name string) bool { return name != "" && name != firstProject && !isDir(folders[name]) }
+	if !free(own) {
+		own = newName(root, free)
+	}
+	_, err = tx.ExecContext(ctx, "INSERT OR REPLACE INTO projects (name, folder) VALUES (?, ?)", own, root)
+	return own, err
+}
+
+// newName names a project after its folder, with as many of the folders above it as it takes to be free.
+func newName(folder string, free func(string) bool) string {
+	var name string
+	for {
+		if part := strings.Trim(notInName.ReplaceAllString(filepath.Base(folder), "-"), "-."); part != "" {
+			name = strings.TrimSuffix(part+"-"+name, "-")
+			if free(name) {
+				return name
+			}
+		}
+		above := filepath.Dir(folder)
+		if above == folder {
+			break
+		}
+		folder = above
+	}
+	for i := 2; ; i++ {
+		if numbered := fmt.Sprintf("%s-%d", cmp.Or(name, "project"), i); free(numbered) {
+			return numbered
+		}
+	}
+}
+
+// repoRoot returns the root of the repo that a folder is in, or the folder itself.
+func repoRoot(folder string) string {
+	home := os.Getenv("HOME")
+	for at := folder; at != filepath.Dir(at); at = filepath.Dir(at) {
+		// a home folder may be a repo of settings, and the projects in it are no part of that
+		if sameFolder(at, home) {
+			break
+		}
+		// it is a file in a worktree and in a submodule
+		if _, err := os.Lstat(filepath.Join(at, ".git")); err == nil { //nolint:gosec // the user may name any folder
+			return at
+		}
+	}
+	return folder
+}
+
+// sameFolder also knows a folder by another spelling. One that doesn't exist is never the same.
+func sameFolder(a, b string) bool {
+	first, firstErr := os.Stat(a)   //nolint:gosec // the user may name any folder
+	second, secondErr := os.Stat(b) //nolint:gosec // the user may name any folder
+	return firstErr == nil && secondErr == nil && os.SameFile(first, second)
+}
+
+// --- the sessions of a task
 
 // work is what a start needs to know about a task.
 type work struct {

@@ -151,20 +151,20 @@ func fromHome(path string) string {
 	return path
 }
 
-// setFolder remembers the folder of a project as the user typed it, if there is one.
-func (s *server) setFolder(ctx context.Context, project, folder string) error {
+// typedFolder returns the full path of a folder that the user typed, if there is one.
+func typedFolder(folder string) (string, error) {
 	folder = strings.TrimSpace(folder)
 	if rest, short := strings.CutPrefix(folder, "~/"); short {
 		folder = filepath.Join(os.Getenv("HOME"), rest)
 	}
 	if !filepath.IsAbs(folder) {
-		return userError("Give the full path of the folder. It starts with / or ~/.")
+		return "", userError("Give the full path of the folder. It starts with / or ~/.")
 	}
 	folder = filepath.Clean(folder)
 	if !isDir(folder) {
-		return userError("There is no folder " + fromHome(folder) + ".")
+		return "", userError("There is no folder " + fromHome(folder) + ".")
 	}
-	return s.store.setFolder(ctx, project, folder)
+	return folder, nil
 }
 
 // suggestions are folders of open sessions, those that are named like the project first.

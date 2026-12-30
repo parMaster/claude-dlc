@@ -4,6 +4,16 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## taskhub 0.4.0 - 2026-12-30
+
+- A folder leads to its project. Give a task a folder, and it moves to the project of that repo; a missing project is
+  created and named after the repo. The next session of the task opens in the workspace of that project.
+- `@~/path` in the line of a new task does the same.
+- "change" on a task moves only that task. Before, it changed the folder of the whole project.
+- "general" holds the tasks without a project and no longer has a folder. If yours has one, the first start of the
+  server moves the tasks that had a session to the project of that folder.
+- When a new task is refused, the reason stays on the page for a few seconds.
+
 ## taskhub 0.3.0 - 2026-12-30
 
 Update the agterm plugin to 4.5.0 together with this. Without it, `taskhub plan` asks for permission, and only a closed

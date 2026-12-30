@@ -250,7 +250,7 @@ The same command updates it. Update the agterm plugin at the same time, because 
 `/agterm:tasks` sets up a list of everything you have to do, whether an agent works on it or not. After that, Cmd-Shift-K opens it from any session or window, and goes back when pressed on the list:
 
 ```
-┌ New task, Enter to save. @project to pick a project   @web ┐
+┌ New task, Enter to save. @project or @~/folder …      @web ┐
 └────────────────────────────────────────────────────────────┘
 6 open   2 needs me   1 waiting   2 done                 Tasks
 
@@ -261,7 +261,8 @@ web 2
  ◌ #43  New logo files from design               waiting    5h
 ```
 
-- **Add a task:** type one line and press Enter. `@name` anywhere in it picks the project. Without one, the task goes to the project shown at the right, which is the last one used.
+- **Add a task:** type one line and press Enter. `@name` anywhere in it picks the project. Without one, the task goes to the project shown at the right, which is the one of the newest task.
+- **Or name a folder:** `@~/src/api Fix the export` puts the task into the project of that folder.
 - **Finish it:** click the circle. Click it again under "done" to reopen the task.
 - **Click a task** to set its state (left, needs me, waiting, done) and to add notes. Cmd-Enter saves a note. Addresses that start with `https://` become links.
 - **Half-written text is kept,** also when the page or agterm closes.
@@ -277,7 +278,10 @@ web 2
        stopped without a report  I changed the handler. The tests …
 ```
 
-- **The first start in a project asks for its folder,** and suggests the folders of open sessions. Open a task to change the folder later.
+- **The first start in a project asks for its folder,** and suggests the folders of open sessions.
+- **A folder leads to its project.** Open a task and press "change" or "set" to give it a folder. Only that task moves. The folder of a project is the root of its repo, so any folder inside the repo works too.
+- **A folder without a project gets one,** named after the root of its repo. If another folder has that name already, the parent folder's name goes in front, like `work-api`. A name you chose with `@name` stays when its first start asks for the folder.
+- **"general" holds the tasks without a project,** and never has a folder. Such a task moves to the project of the folder you give it.
 - **The row shows what Claude last reported,** and how long ago. It turns orange when Claude asks something. The opened task shows the question with its answers.
 - **Open shows the session.** You answer there. When the session is closed, the button turns back into Start.
 - **When Claude is finished,** the task moves to "done" and keeps the result.

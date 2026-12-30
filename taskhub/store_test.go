@@ -22,7 +22,7 @@ func (b *sandbox) store(steps [][]string) *store {
 
 func (b *sandbox) add(st *store, key string) int64 {
 	b.Helper()
-	id, err := st.addTask(b.Context(), key, "t", "web")
+	id, err := st.addTask(b.Context(), key, "t", "web", "")
 	b.ok(err)
 	return id
 }
@@ -41,7 +41,7 @@ func (b *sandbox) sql(statements ...string) {
 	b.ok(err)
 	defer func() { _ = db.Close() }()
 	for _, statement := range statements {
-		_, err := db.ExecContext(b.Context(), statement)
+		_, err := db.ExecContext(b.Context(), statement) //nolint:gosec // statements of the test
 		b.ok(err)
 	}
 }
@@ -86,14 +86,14 @@ func parallelWriter(path, name string) error {
 		return err
 	}
 	for i := range writes {
-		id, err := st.addTask(ctx, fmt.Sprintf("%s-%d", name, i), "t", "web")
+		id, err := st.addTask(ctx, fmt.Sprintf("%s-%d", name, i), "t", "web", "")
 		if err != nil {
 			return err
 		}
 		if err := st.addNote(ctx, fmt.Sprintf("%s-%d", name, i), id, "x"); err != nil {
 			return err
 		}
-		if _, err := st.addTask(ctx, fmt.Sprintf("shared-%d", i), "t", "web"); err != nil {
+		if _, err := st.addTask(ctx, fmt.Sprintf("shared-%d", i), "t", "web", ""); err != nil {
 			return err
 		}
 	}
@@ -132,7 +132,7 @@ func TestAnOlderStoreMovesUp(t *testing.T) {
 	b.add(newer, "b")
 	before := b.read(b.db)
 	// the server that still runs the older code must not write either
-	_, err := older.addTask(t.Context(), "c", "t", "web")
+	_, err := older.addTask(t.Context(), "c", "t", "web", "")
 	b.wantNewer(err)
 	if b.read(b.db) != before {
 		t.Error("the refused write changed the store")
@@ -246,7 +246,7 @@ func TestADeletedStoreIsNotWrittenTo(t *testing.T) {
 	st := b.store(migrations())
 	b.add(st, "a")
 	b.ok(os.Remove(b.db))
-	if _, err := st.addTask(t.Context(), "b", "t", "web"); err == nil {
+	if _, err := st.addTask(t.Context(), "b", "t", "web", ""); err == nil {
 		t.Error("the task went into a deleted file")
 	}
 }
@@ -259,4 +259,84 @@ func TestAStorePathWithSpecialCharacters(t *testing.T) {
 		t.Error(err)
 	}
 	equal(t, "tasks after a reopen", len(b.snapshot(b.store(migrations())).Tasks), 1)
+}
+
+// dirs makes folders in the home folder.
+func (b *sandbox) dirs(names ...string) {
+	b.Helper()
+	for _, name := range names {
+		b.ok(os.MkdirAll(filepath.Join(os.Getenv("HOME"), name), privateDir)) //nolint:gosec // a folder of the test
+	}
+}
+
+func TestAFolderLeadsToItsProject(t *testing.T) {
+	for _, c := range []struct {
+		what, own, folder, project string
+		// saved are the folders that projects have before, and want is the one that the project has after
+		saved map[string]string
+		want  string
+	}{
+		{what: "a repo", own: "general", folder: "src/api", project: "api", want: "src/api"},
+		{what: "a folder in a repo", own: "general", folder: "src/api/in/side", project: "api", want: "src/api"},
+		{what: "a worktree", own: "general", folder: "tree/in", project: "tree", want: "tree"},
+		{what: "a folder outside a repo", own: "general", folder: "plain/in", project: "in", want: "plain/in"},
+		{what: "a known repo with another name", own: "general", folder: "src/api/in", project: "backend",
+			saved: map[string]string{"backend": "src/api"}, want: "src/api"},
+		{what: "a known folder in a repo", own: "general", folder: "src/api/in", project: "part",
+			saved: map[string]string{"part": "src/api/in", "api": "src/api"}, want: "src/api/in"},
+		{what: "another spelling", own: "general", folder: "link", project: "backend",
+			saved: map[string]string{"backend": "src/api"}, want: "src/api"},
+		{what: "a named project without a folder", own: "mine", folder: "src/api/in", project: "mine", want: "src/api"},
+		{what: "a named project whose folder is gone", own: "mine", folder: "src/api", project: "mine",
+			saved: map[string]string{"mine": "gone"}, want: "src/api"},
+		{what: "a named project, but the folder is known", own: "mine", folder: "src/api", project: "backend",
+			saved: map[string]string{"backend": "src/api"}, want: "src/api"},
+		{what: "a task that changes its project", own: "web", folder: "src/api", project: "api",
+			saved: map[string]string{"web": "web"}, want: "src/api"},
+		{what: "a repo that moved", own: "general", folder: "src/api", project: "api",
+			saved: map[string]string{"api": "gone"}, want: "src/api"},
+		{what: "a name that is taken", own: "general", folder: "src/api", project: "src-api",
+			saved: map[string]string{"api": "work/api"}, want: "src/api"},
+		{what: "a name that is taken twice", own: "general", folder: "src/api", project: "home-src-api",
+			saved: map[string]string{"api": "work/api", "src-api": "web"}, want: "src/api"},
+		{what: "a name that @ can't hold", own: "general", folder: ".my (new) web", project: "my-new-web", want: ".my (new) web"},
+		{what: "the name of no project", own: "general", folder: "src/general", project: "src-general", want: "src/general"},
+		{what: "a shared folder, own project first", own: "b", folder: "src/api", project: "b",
+			saved: map[string]string{"a": "src/api", "b": "src/api", "c": "src/api"}, want: "src/api"},
+		{what: "a shared folder, then the newest task", own: "general", folder: "src/api", project: "b",
+			saved: map[string]string{"a": "src/api", "b": "src/api", "c": "src/api"}, want: "src/api"},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			b := newSandbox(t)
+			home := os.Getenv("HOME")
+			// the home folder is a repo too
+			b.dirs(".git", "src/api/.git", "src/api/in/side", "work/api/.git", "src/general/.git",
+				"plain/in", "web", ".my (new) web", "tree/in")
+			b.write(filepath.Join(home, "tree", ".git"), "gitdir: elsewhere")
+			b.ok(os.Symlink(filepath.Join(home, "src", "api"), filepath.Join(home, "link")))
+			st := b.store(migrations())
+			for name, folder := range c.saved {
+				b.sql("INSERT INTO projects (name, folder) VALUES ('" + name + "', '" + filepath.Join(home, folder) + "')")
+			}
+			for i, project := range []string{"b", c.own, c.own} {
+				_, err := st.addTask(t.Context(), fmt.Sprint(i), "t", project, "")
+				b.ok(err)
+			}
+			got, err := st.moveTask(t.Context(), 2, filepath.Join(home, c.folder))
+			b.ok(err)
+			snap := b.snapshot(st)
+			equal(t, "project", got, c.project)
+			equal(t, "folder", snap.Folders[c.project], filepath.Join(home, c.want))
+			equal(t, "projects of the tasks", []string{snap.Tasks[2].Project, snap.Tasks[1].Project, snap.Tasks[0].Project},
+				[]string{"b", c.project, c.own})
+			for name, folder := range c.saved {
+				if name != c.project {
+					equal(t, "the folder of "+name, snap.Folders[name], filepath.Join(home, folder))
+				}
+			}
+			if _, there := snap.Folders[firstProject]; there {
+				t.Error("the tasks without a project got a folder")
+			}
+		})
+	}
 }

@@ -86,7 +86,7 @@ textarea:focus { border-color: var(--accent); }
 <main>
   <div class="top">
     <form class="capture" id="capture">
-      <input id="new" autocomplete="off" spellcheck="false" placeholder="New task, Enter to save. @project to pick a project">
+      <input id="new" autocomplete="off" spellcheck="false" placeholder="New task, Enter to save. @project or @~/folder says where">
       <span class="chip" id="chip"></span>
     </form>
     <div class="under" id="tabs"></div>
@@ -166,6 +166,9 @@ const refresh = async () => {
 };
 const poll = async () => { await refresh(); setTimeout(poll, POLL); };
 
+// the server is there, but it does not do this; the reason is for the user
+const refused = (e) => e.status === 400 || e.status === 409;
+
 // --- half-written text
 
 const drafts = {}, waits = {};
@@ -200,7 +203,8 @@ const submit = async (name, field, path, body) => {
     return true;
   } catch (e) {
     field.value = drafts[name] = text + (field.value ? ' ' + field.value : '');
-    failed(e); showChip();
+    if (refused(e)) toast(e.message); else failed(e);
+    showChip();
     return false;
   }
 };
@@ -237,16 +241,17 @@ const place = (parent, wanted) => {
 
 // --- agents
 
-// An action on a session goes past the queue of writes, because agterm may take a while and typing must not wait for it.
+// Returns the answer, or null when it did not work. An action on a session goes past the queue of writes, because agterm may take a while and typing must not wait for it.
 const act = async (path, body) => {
-  try { await call(path, body); } catch (e) {
-    if (e.status !== 400 && e.status !== 409) { failed(e); return false; }
+  let answer;
+  try { answer = await call(path, body); } catch (e) {
+    if (!refused(e)) { failed(e); return null; }
     // refresh first: a closed session turns Open back into Start
     await refresh(); toast(e.message);
-    return false;
+    return null;
   }
   await refresh();
-  return true;
+  return answer;
 };
 const under = new Set();
 const once = async (t, run) => { if (under.has(t.id)) return; under.add(t.id); try { await run(); } finally { under.delete(t.id); } };
@@ -256,7 +261,7 @@ const startAgent = (t) => data.folders[t.project] ? once(t, () => act('/api/star
 // the folder fields that are open, by task; what is typed there stays when the task is closed and opened again
 const asking = new Map();
 const askFolder = async (t, starts) => {
-  const ask = {starts, text: starts ? '' : data.folders[t.project], picks: el('div', 'picks')};
+  const ask = {starts, text: starts ? '' : data.folders[t.project] || '', picks: el('div', 'picks')};
   asking.set(t.id, ask); openId = t.id; draw();
   const field = $('list').querySelector('.folder input'); if (field) field.focus();
   try {
@@ -264,23 +269,28 @@ const askFolder = async (t, starts) => {
     ask.picks.append(...found.map((path) => btn('act', path, () => { ask.field.value = ask.text = path; ask.field.focus(); })));
   } catch { /* the field works without suggestions */ }
 };
+const NO_PROJECT = 'general';
 const folderForm = (t, ask) => {
+  // a new project keeps the name that the user gave it; any other task goes where its folder belongs
+  const named = ask.starts && t.project !== NO_PROJECT;
   const card = el('div', 'card'), form = el('form', 'folder'), field = ask.field = el('input'), go = el('button', 'act', ask.starts ? 'Start' : 'Save');
-  field.placeholder = '~/path/to/' + t.project; field.value = ask.text; field.autocomplete = 'off'; field.spellcheck = false;
+  field.placeholder = '~/path/to/' + (named ? t.project : 'repo'); field.value = ask.text; field.autocomplete = 'off'; field.spellcheck = false;
   field.oninput = () => { ask.text = field.value; };
   form.append(field, go, btn('act', 'Cancel', () => { asking.delete(t.id); draw(); }));
   form.onsubmit = (e) => {
     e.preventDefault(); if (!field.value.trim()) return;
     once(t, async () => {
-      if (!await act('/api/folder', {project: t.project, folder: field.value})) return;
+      const moved = await act('/api/folder', {task: t.id, folder: field.value});
+      if (!moved) return;
       asking.delete(t.id); draw();
+      if (moved.project !== t.project) toast('#' + t.id + ' is now in ' + moved.project);
       if (ask.starts) await act('/api/start', {task: t.id});
     });
   };
-  card.append(el('div', 'head', 'Where is the project "' + t.project + '"?' + (ask.starts ? ' Asked once.' : '')), form, ask.picks);
+  card.append(el('div', 'head', named ? 'Where is the project "' + t.project + '"? Asked once.' : 'Which folder is this task for?'), form, ask.picks);
   return card;
 };
-const folderLine = (t, folder) => { const line = el('div', 'lives', folder); line.append(btn('', 'change', () => askFolder(t, false))); return line; };
+const folderLine = (t, folder) => { const line = el('div', 'lives', folder || 'no folder'); line.append(btn('', folder ? 'change' : 'set', () => askFolder(t, false))); return line; };
 
 const asks = (t) => t.state === 'needs' && t.agent && t.agent.last && t.agent.last.kind === 'need';
 // how the last turn ended without a report
@@ -321,7 +331,7 @@ const said = (t) => {
   else if (e) line.append(el('b', '', ENDINGS[e.kind]), ...step, e.text);
   else if (r) line.append(el('b', '', r.kind === 'need' ? 'asked' : r.kind === 'finish' ? 'finished' : r.stage), ...step, r.text);
   else if (p) line.append(...step, p.steps[p.current - 1]);
-  else if (t.agent.open) line.append(el('b', '', 'starting'), t.agent.name + ', in ' + data.folders[t.project]);
+  else if (t.agent.open) line.append(el('b', '', 'starting'), t.agent.name);
   else return null;
   return line;
 };
@@ -342,11 +352,11 @@ const detail = (t) => {
     states.replaceChildren(...Object.entries(STATES).map(([k, text]) => btn(t.state === k ? 'on' : '', text, () => set(t, k))));
   }
   // each part is made again only when it changes, so a redraw leaves the folder field and a selection alone
-  const ask = asking.get(t.id), path = data.folders[t.project];
+  const ask = asking.get(t.id), path = data.folders[t.project] || '';
   if (folder.ask !== ask || folder.path !== path) {
     const same = ask && folder.ask === ask;
     Object.assign(folder, {ask, path});
-    if (!same) folder.replaceChildren(...(ask ? [folderForm(t, ask)] : path ? [folderLine(t, path)] : []));
+    if (!same) folder.replaceChildren(...(ask ? [folderForm(t, ask)] : [folderLine(t, path)]));
   }
   const sign = JSON.stringify([t.agent, t.state]);
   if (cards.dataset.sign !== sign) {
@@ -404,8 +414,13 @@ const draw = () => {
 // --- a new task
 
 const PROJECT = /(?:^|\s)@([\p{L}\p{N}_](?:[\p{L}\p{N}_.-]*[\p{L}\p{N}_])?)/u;
-const parse = (text) => { const m = PROJECT.exec(text); return {project: m ? m[1] : data ? data.project : '', title: (m ? text.replace(m[0], ' ') : text).replace(/\s+/g, ' ').trim()}; };
-const showChip = () => { const p = parse($('new').value).project; $('chip').textContent = p && '@' + p; };
+// only with ~/, because @/components/Button is a common import path
+const FOLDER = /(?:^|\s)@(~\/\S+)/;
+const parse = (text) => {
+  const f = FOLDER.exec(text), m = f || PROJECT.exec(text), title = (m ? text.replace(m[0], ' ') : text).replace(/\s+/g, ' ').trim();
+  return f ? {folder: f[1], title} : {project: m ? m[1] : data ? data.project : '', title};
+};
+const showChip = () => { const p = parse($('new').value), to = p.folder || p.project; $('chip').textContent = to && '@' + to; };
 $('new').oninput = () => { typed('new', $('new').value); showChip(); };
 $('capture').onsubmit = async (e) => {
   e.preventDefault(); const p = parse($('new').value); if (!p.title || !data) return;
