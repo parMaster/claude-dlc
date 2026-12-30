@@ -4,6 +4,22 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## taskhub 0.5.0 - 2026-12-30
+
+Update the agterm plugin to 4.6.0 together with this. Without it, `taskhub add` asks for permission.
+
+- New command `taskhub add <folder>`: any session can put a task on the list, with the title on the first line of a
+  heredoc and notes below it. The task goes to the project of the folder. It is only added, never started.
+- Such a task leaves your half-written line alone, and doesn't change the project that your next task goes to.
+- The prompt of a started task no longer calls every note the user's own, because an agent may have written it.
+
+## agterm 4.6.0 - 2026-12-30
+
+Update `taskhub` to 0.5.0 together with this: `go install github.com/parMaster/claude-dlc/taskhub@latest`.
+
+- New skill `add-task`: say "put this on my list", and Claude adds a task with `taskhub add`, without starting it.
+- The approve hook also approves `taskhub add <folder>` with the task in one quoted heredoc.
+
 ## taskhub 0.4.0 - 2026-12-30
 
 - A folder leads to its project. Give a task a folder, and it moves to the project of that repo; a missing project is

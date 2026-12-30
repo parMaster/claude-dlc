@@ -22,6 +22,9 @@ const (
 	firstProject = "general"
 	busyTimeout  = 10 * time.Second
 
+	// The key of a task that came from a command starts with this. The page's own keys are hex numbers.
+	commandKey = "command-"
+
 	// A start that opened no session in this time is lost.
 	claimLife = 30 * time.Second
 
@@ -310,9 +313,7 @@ func (s *store) addTask(ctx context.Context, key, title, project, folder string)
 					return err
 				}
 			}
-			at := now()
-			err = tx.QueryRowContext(ctx, `INSERT INTO tasks (key, title, project, state, created, changed)
-				VALUES (?, ?, ?, 'left', ?, ?) RETURNING id`, key, title, project, at, at).Scan(&id)
+			id, err = insertTask(ctx, tx, key, title, project)
 		}
 		if err != nil {
 			return err
@@ -321,6 +322,32 @@ func (s *store) addTask(ctx context.Context, key, title, project, folder string)
 		return err
 	})
 	return id, err
+}
+
+func insertTask(ctx context.Context, tx *sql.Tx, key, title, project string) (int64, error) {
+	var id int64
+	at := now()
+	err := tx.QueryRowContext(ctx, `INSERT INTO tasks (key, title, project, state, created, changed)
+		VALUES (?, ?, ?, 'left', ?, ?) RETURNING id`, key, title, project, at, at).Scan(&id)
+	return id, err
+}
+
+// addFromCommand saves a task that was added with a command, with its notes if there are any. It returns the number and the project.
+// Unlike addTask it leaves the text alone that the user is writing on the page.
+func (s *store) addFromCommand(ctx context.Context, title, notes, folder string) (id int64, project string, err error) {
+	key := commandKey + token(codeBytes)
+	err = s.write(ctx, func(tx *sql.Tx) error {
+		var err error
+		if project, err = projectOf(ctx, tx, folder, ""); err != nil {
+			return err
+		}
+		if id, err = insertTask(ctx, tx, key, title, project); err != nil || notes == "" {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "INSERT INTO notes (key, task, text, created) VALUES (?, ?, ?, ?)", key, id, notes, now())
+		return err
+	})
+	return id, project, err
 }
 
 func (s *store) addNote(ctx context.Context, key string, id int64, text string) error {
@@ -445,8 +472,11 @@ func (s *store) snapshot(ctx context.Context) (*snapshot, error) {
 			return nil, err
 		}
 	}
-	if len(snap.Tasks) > 0 {
-		snap.Project = snap.Tasks[0].Project
+	// a task from a command must not change where the line that the user is typing goes
+	err = tx.QueryRowContext(ctx, "SELECT project FROM tasks WHERE key NOT LIKE ? ORDER BY id DESC LIMIT 1", commandKey+"%").
+		Scan(&snap.Project)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
 	}
 	return snap, nil
 }

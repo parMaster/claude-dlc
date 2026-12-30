@@ -58,6 +58,7 @@ later: router (a small Claude session) decides where your text goes
 | T23 | Move the task list from Python to one Go binary |
 | T24 | Report command `plan`: the steps of a task, and which one it is at |
 | T25 | Take the project from the folder |
+| T26 | Command `add`: a Claude session puts a task on the list |
 
 ## Chunking Decision
 
@@ -67,6 +68,7 @@ Tickets share an iteration when building one alone would mean a stub that the ne
 - **T23:** stands alone, and comes before T4. Every later iteration adds to the server and the store, so each one built in Python first would be written twice.
 - **T4–T5:** report commands have no caller until a session is started with instructions to use them.
 - **T6 and T24:** split off so that real work can run through the hub as early as possible. Until T6, the age of the last report is the only hint that an agent went silent.
+- **T26:** stands alone, and comes after T25, because the folder is how a session names the project.
 - **T7–T8:** delivery without the stale check would need its message format changed right after.
 - **T21–T22:** a Codex task that can ask but can't hear the answer still sends the user to its session.
 - **T9–T10:** both take a question that the agent asked elsewhere and show it as the same "needs you" card.
@@ -78,11 +80,11 @@ Tickets share an iteration when building one alone would mean a stub that the ne
 Order: the earlier an iteration, the more it helps with losing track. Prompts and reviews (iteration 5) come before the router, because without auto mode the prompts are the most common interruption.
 
 ```
-1 list ──▶ 1b Go port ──▶ 2a agents report ──▶ 2b steps and silence ──▶ 2c project from folder ──▶ 3 answer ──▶ 5 prompts and reviews
-                                                       │                                              ├──▶ 4 Codex
-                                                       │                                              ├──▶ 7 tasks outlive sessions
-                                                       │                                              ├──▶ 8 router
-                                                       └──▶ 6 many repos                              └──▶ 9 autopilot and extras
+1 list ──▶ 1b Go port ──▶ 2a agents report ──▶ 2b steps and silence ──▶ 2c project from folder ──▶ 2d add ──▶ 3 answer ──▶ 5 prompts and reviews
+                                                       │                                                         ├──▶ 4 Codex
+                                                       │                                                         ├──▶ 7 tasks outlive sessions
+                                                       │                                                         ├──▶ 8 router
+                                                       └──▶ 6 many repos                                         └──▶ 9 autopilot and extras
 ```
 
 **Real use starts after 2a.** From then on, the rest of this epic is built through the hub itself. If every session still gets opened anyway, find out why before starting 3. The epic's Definition of Done needs 1, 1b, 2a, 2b, 3 and 5, and also 4 if Codex runs tasks of its own. 6–9 are worth building only if daily use asks for them.
@@ -203,6 +205,18 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
   - A folder may already belong to a project with another name, and two repos can have the same folder name.
 - **INVEST notes:** clean. Needs iteration 2a only.
 
+### Iteration 2d: Add a task from a session
+- **Tickets:** T26
+- **Status:** done
+- **Grouping rationale:** Ungrouped, stands alone. It needs the project from the folder (2c), and nothing in iteration 3.
+- **What you get:** A Claude session can put a task on the list with `taskhub add`: a folder, and a heredoc with the title on the first line and notes below it. The skill `add-task` teaches it, so "put this on my list" is enough. The task is only added, never started.
+- **Done when:** a session that the list didn't start adds a task in manual mode without a prompt, and the task shows up under the project of its folder.
+- **Watch for:**
+  - Saving a new task on the page clears the half-written one, and the next one goes to the same project. A task from a session must do neither.
+  - The text comes from an agent, so the prompt of a started task must not call its note the user's own.
+  - The command works in any session, also outside agterm and in a headless run, because it only writes to the store and only when it is called.
+- **INVEST notes:** clean. Needs iteration 2c only.
+
 ### Iteration 3: Answer from the hub
 - **Tickets:** T7, T8
 - **Status:** not started
@@ -313,3 +327,4 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 - 2026-12-30: Iteration 2b done: `taskhub` 0.3.0 shows a task's steps and notices an agent that went silent. It needs agterm plugin 4.5.0.
 - 2026-12-30: Iteration 2c (project from the folder, T25) added, to be done right after 2b.
 - 2026-12-30: Iteration 2c done: in `taskhub` 0.4.0 a folder leads to its project, and "general" has no folder any more.
+- 2026-12-30: Iteration 2d (add a task from a session, T26) added and done without a plan: `taskhub` 0.5.0 has the command `add`. It needs agterm plugin 4.6.0.

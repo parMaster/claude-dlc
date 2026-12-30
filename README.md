@@ -160,13 +160,14 @@ Helpers for [agterm](https://github.com/umputun/agterm): review a plan, a docume
 | [`spawn-session`](plugins/agterm/skills/spawn-session/SKILL.md) | Sends an arbitrary task to a fresh agterm session on Claude or Codex. Also triggers from natural language ("spawn a new session for this"). |
 | [`sidebar-panel`](plugins/agterm/skills/sidebar-panel/SKILL.md) | Docks a panel at the bottom of the sidebar in every open window: an inbox of pushed branches with their CI state, above the usage limits. See [Sidebar panel](#sidebar-panel). Explicit-only: `/agterm:sidebar-panel`, so its description costs no context. |
 | [`tasks`](plugins/agterm/skills/tasks/SKILL.md) | Sets up and opens a list of all your tasks in a sidebar row of its own, with a shortcut. A button on a task starts Claude on it. See [Tasks](#tasks). Explicit-only: `/agterm:tasks`. |
+| [`add-task`](plugins/agterm/skills/add-task/SKILL.md) | Puts a task on that list without starting it. Triggers on "put this on my list", "add a task for this" and similar. |
 | [`mailbox-chat`](plugins/agterm/skills/mailbox-chat/SKILL.md) | A live back-and-forth with the agent in the other pane of the split, usually Codex, through agterm's pane mailboxes. Triggers on "ask codex …", "discuss this with codex", "get a second opinion from codex", "chat with claude" and similar. With no Codex beside it, Claude opens the split and starts one. `/planning:review-plan` uses it to have Codex review a plan. See [Mailbox chat](#mailbox-chat) for the one-time setup. |
 
 `handoff` and `spawn-session` open the new session as an agterm companion of the calling session (`agtermctl session new --parent`), so it sits indented under its parent in the sidebar with a purple icon. Claude hand-off sessions start in auto mode, or accept-edits when an org setting turns auto mode off. Hand-off sessions are flagged (`agtermctl session flag on`) so in-flight work shows up in agterm's flagged view.
 
 A Claude session started by `handoff` or `spawn-session` knows which session started it: its prompt ends with a plain "Spawned from Claude session <name>." line (the name comes from `ListAgents`). The line carries no instruction, so the new session messages the parent only when you tell it to. Codex sessions don't get the footer.
 
-A PreToolUse hook ([`approve-overlay`](plugins/agterm/scripts/approve-overlay.sh)) approves the `webrev`, `overlay`, `spawn-session`, `sidebar-panel` and `tasks` skills' own script calls, so they work in auto mode with no permission rule in settings. The hook approves only a single plain call of the plugin's `webrev.py` with `review`, `wait`, `result` or `reply`, of its `overlay.sh` with `html` or `url`, or of its `limits-panel.py` with `setup`, and stays silent for anything else. It also approves exactly `taskhub setup` and `taskhub open`; your `PATH` decides which `taskhub` that is. The same goes for an agent's reports, `taskhub stage <name>`, `taskhub plan <number>`, `taskhub need` and `taskhub finish`, but only with their text in one quoted heredoc and nothing after it. It also approves `agterm-spawn.sh` and `codex-spawn.sh` called with three or four double-quoted arguments that hold no shell metacharacters. The fourth argument may only be empty or `--model <name>`, because the script types it into the new session's shell. A saved "don't ask again" rule can't do this: the script path holds the plugin version. The handoff scripts still ask, because they start a session that edits without asking. `overlay.sh` only ever runs `agtermctl session overlay open` against `$AGTERM_SESSION_ID`, and fails with a clear message outside agterm or when an overlay is already open. It can't run arbitrary programs; use agterm's own `agterm` skill for that.
+A PreToolUse hook ([`approve-overlay`](plugins/agterm/scripts/approve-overlay.sh)) approves the `webrev`, `overlay`, `spawn-session`, `sidebar-panel` and `tasks` skills' own script calls, so they work in auto mode with no permission rule in settings. The hook approves only a single plain call of the plugin's `webrev.py` with `review`, `wait`, `result` or `reply`, of its `overlay.sh` with `html` or `url`, or of its `limits-panel.py` with `setup`, and stays silent for anything else. It also approves exactly `taskhub setup` and `taskhub open`; your `PATH` decides which `taskhub` that is. The same goes for an agent's reports, `taskhub stage <name>`, `taskhub plan <number>`, `taskhub need` and `taskhub finish`, but only with their text in one quoted heredoc and nothing after it. `taskhub add <folder>` is approved in the same form, with one folder that holds no shell expansion. It also approves `agterm-spawn.sh` and `codex-spawn.sh` called with three or four double-quoted arguments that hold no shell metacharacters. The fourth argument may only be empty or `--model <name>`, because the script types it into the new session's shell. A saved "don't ask again" rule can't do this: the script path holds the plugin version. The handoff scripts still ask, because they start a session that edits without asking. `overlay.sh` only ever runs `agtermctl session overlay open` against `$AGTERM_SESSION_ID`, and fails with a clear message outside agterm or when an overlay is already open. It can't run arbitrary programs; use agterm's own `agterm` skill for that.
 
 A second hook ([`git-info`](plugins/agterm/scripts/git-info.sh)) keeps a line under the session's sidebar row while Claude runs. It updates when Claude starts, after each shell command, and when a turn ends:
 
@@ -310,6 +311,18 @@ REPORT
 ```
 
 A report approves nothing: a push or a merge still asks you as usual.
+
+Say "put this on my list" in any Claude session, also one that the list didn't start. The [`add-task`](plugins/agterm/skills/add-task/SKILL.md) skill then runs this:
+
+```
+taskhub add "/Users/me/src/api" <<'TASK'
+Rate limit returns 500 instead of 429
+Seen while testing the export.
+The handler drops the error type.
+TASK
+```
+
+The first line is the title, and everything below it becomes a note. The folder leads to the project, as above, and `.` is the folder the session is in. The task is only added; you decide when to start it. The line you are typing on the page stays, and so does the project it goes to.
 
 The plugin's hook [`taskhub-turn`](plugins/agterm/scripts/taskhub-turn.sh) tells `taskhub` when a turn begins or ends, and does nothing in other sessions. The server itself looks every few seconds whether Claude's process is still there.
 

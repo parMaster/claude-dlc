@@ -1112,7 +1112,20 @@ REPORT" \
 All done.
 
 It works.
-END"; do
+END" \
+  "taskhub add /Users/me/src/my-repo <<'TASK'
+Fix the export; it isn't \$(hard)
+\`notes\` && more | > text
+TASK" \
+  "taskhub add ~/src/api_v1.2 <<'TASK'
+x
+TASK" \
+  "taskhub add . <<'TASK'
+x
+TASK" \
+  "taskhub add \"/Users/me/it's (my) repo; & über\" <<'TASK'
+x
+TASK"; do
   assert_contains "allows: $cmd" '"permissionDecision": "allow"' "$(approve "$cmd")"
 done
 
@@ -1178,6 +1191,59 @@ REPORT" \
   "taskhub finish <<'REPORT'
 x" \
   "taskhub finish <<'REPORT'
+REPORT" \
+  "taskhub add /repo" \
+  "taskhub add <<'TASK'
+x
+TASK" \
+  "taskhub add \"\" <<'TASK'
+x
+TASK" \
+  "taskhub add /repo /other <<'TASK'
+x
+TASK" \
+  "taskhub add \"/repo\" \"/other\" <<'TASK'
+x
+TASK" \
+  "taskhub add \"\$(whoami)\" <<'TASK'
+x
+TASK" \
+  "taskhub add \"\`whoami\`\" <<'TASK'
+x
+TASK" \
+  "taskhub add \$HOME <<'TASK'
+x
+TASK" \
+  "taskhub add \$(whoami) <<'TASK'
+x
+TASK" \
+  "taskhub add \"/a\\\" b\" <<'TASK'
+x
+TASK" \
+  "taskhub add /repo; rm -rf ~ <<'TASK'
+x
+TASK" \
+  "taskhub add /repo > /tmp/x <<'TASK'
+x
+TASK" \
+  "taskhub add /repo && sh <<'TASK'
+x
+TASK" \
+  "taskhub add \"/repo\"; sh <<'TASK'
+x
+TASK" \
+  "taskhub add /repo | sh <<'TASK'
+x
+TASK" \
+  "taskhub add /repo <<TASK
+\$(whoami)
+TASK" \
+  "taskhub add /repo <<'TASK'
+x
+TASK
+rm -rf ~" \
+  "taskhub finish; sh <<'REPORT'
+x
 REPORT" \
   "TASKHUB_DATA=/tmp/x taskhub finish <<'REPORT'
 x

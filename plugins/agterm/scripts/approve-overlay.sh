@@ -6,7 +6,8 @@
 # permission rule in settings. A saved rule can't do it: the script path holds
 # the plugin version. Skill allowed-tools can't either: it doesn't bypass the
 # auto-mode classifier. It also approves `taskhub setup` and `taskhub open`, and
-# the reports `taskhub stage`, `plan`, `need` and `finish` with their text in a heredoc.
+# the reports `taskhub stage`, `plan`, `need` and `finish`, and `taskhub add <folder>`,
+# each with its text in a heredoc.
 #
 # Anything else gets no output, leaving the normal permission flow in charge;
 # this hook never denies.
@@ -42,10 +43,10 @@ allow() {
 # Prints what stands before the `<<` when a command is one call fed by one quoted
 # heredoc, and fails for anything else. A quoted heredoc expands nothing, so its body
 # is plain text; the end marker must be the last line, or the shell would run whatever
-# follows it.
+# follows it. The caller must check all of what this prints, because a shell may expand it.
 before_heredoc() {
   local text=$1 first call tag body line
-  local re="^([a-z0-9 -]+) <<'([A-Za-z_][A-Za-z0-9_]*)'\$"
+  local re="^([^<]+) <<'([A-Za-z_][A-Za-z0-9_]*)'\$"
   case "$text" in *$'\r'*) return 1 ;; esac
   first=${text%%$'\n'*}
   [ "$first" != "$text" ] || return 1
@@ -77,10 +78,14 @@ fi
 # the list's own files and show it. Its name is looked up on the PATH, like python3.
 case "$COMMAND" in
   "taskhub setup" | "taskhub open") allow "agterm task list: set up and open it" ;;
-  # An agent's reports on its own task. taskhub checks the name of the stage.
+  # An agent's reports on its own task, and `add` with one folder, plain or in double
+  # quotes, which only writes a task down. taskhub checks the name of the stage.
   # `taskhub agent` starts an agent, and no agent has a reason to call it.
   "taskhub "*)
-    [[ "$(before_heredoc "$COMMAND")" =~ ^taskhub\ (stage\ [a-z]+|plan\ [0-9]+|need|finish)$ ]] && allow "agterm task list: report on this session's task"
+    CALL=$(before_heredoc "$COMMAND")
+    [[ "$CALL" =~ ^taskhub\ (stage\ [a-z]+|plan\ [0-9]+|need|finish)$ ]] && allow "agterm task list: report on this session's task"
+    PLAIN='[A-Za-z0-9/._~-]+' QUOTED='"[^"$`\]+"'
+    [[ "$CALL" =~ ^taskhub\ add\ ($PLAIN|$QUOTED)$ ]] && allow "agterm task list: add a task without starting it"
     exit 0
     ;;
 esac

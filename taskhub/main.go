@@ -37,6 +37,13 @@ const usage = `Tasks: a list of everything you have to do, as a page in a sideba
   taskhub launched   agterm's app.launched hook: start the server, replace the row agterm restored
   taskhub serve      the server itself, started by the commands above
 
+Any session can put a task on the list. It is only added, never started:
+
+  taskhub add "<folder>" <<'TASK'
+  The title, in one line
+  Notes below it, if there are any
+  TASK
+
 An agent that the list started reports on its task with these. The text comes in through a quoted heredoc:
 
   taskhub stage <name>   what it is doing: analyzing, planning, implementing, reviewing, finalizing or waiting
@@ -109,6 +116,8 @@ func (h *hub) withArguments(name string, args []string) func(context.Context) er
 	switch name {
 	case kindStage, kindNeed, kindFinish, kindPlan:
 		return func(ctx context.Context) error { return h.report(ctx, name, args) }
+	case "add":
+		return func(ctx context.Context) error { return h.add(ctx, args) }
 	case "agent":
 		return func(ctx context.Context) error { return h.agent(ctx, args) }
 	}

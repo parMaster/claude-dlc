@@ -320,7 +320,8 @@ func prompt(t *task) string {
 	var text strings.Builder
 	_, _ = fmt.Fprintf(&text, "You work on task #%d of the project %s.\n\nThe task:\n%s\n", t.ID, t.Project, t.Title)
 	for _, n := range t.Notes {
-		_, _ = fmt.Fprintf(&text, "\nA note of the user on it:\n%s\n", n.Text)
+		// it may come from another agent, so it doesn't pass for the user's own words
+		_, _ = fmt.Fprintf(&text, "\nA note on it:\n%s\n", n.Text)
 	}
 	text.WriteString("\n---\n\n" + instructions)
 	// an argument of a program can't hold this character
@@ -362,6 +363,28 @@ func (r *report) readArgs(args []string) string {
 	return ""
 }
 
+// readText returns the text that a command was given, or what is wrong with it.
+func readText(in io.Reader) (text, why string, err error) {
+	const missing = "The text is missing."
+	if isTerminal(in) {
+		return "", missing, nil
+	}
+	data, err := io.ReadAll(io.LimitReader(in, maxReport+1))
+	if err != nil {
+		return "", "", err
+	}
+	text = strings.TrimSpace(string(data))
+	switch {
+	case len(data) > maxReport:
+		return "", "The text is too long.", nil
+	case !utf8.ValidString(text):
+		return "", "The text is not UTF-8.", nil
+	case text == "":
+		return "", missing, nil
+	}
+	return text, "", nil
+}
+
 // readReport returns the report that a command was given.
 func readReport(in io.Reader, kind string, args []string) (*report, error) {
 	wrong := func(why string) (*report, error) { return nil, userError(why + " " + reportForm(kind)) }
@@ -369,23 +392,14 @@ func readReport(in io.Reader, kind string, args []string) (*report, error) {
 	if why := r.readArgs(args); why != "" {
 		return wrong(why)
 	}
-	if isTerminal(in) {
-		return wrong("The text is missing.")
-	}
-	data, err := io.ReadAll(io.LimitReader(in, maxReport+1))
+	text, why, err := readText(in)
 	if err != nil {
 		return nil, err
 	}
-	r.Text = strings.TrimSpace(string(data))
-	switch {
-	case len(data) > maxReport:
-		return wrong("The text is too long.")
-	case !utf8.ValidString(r.Text):
-		return wrong("The text is not UTF-8.")
-	case r.Text == "":
-		return wrong("The text is missing.")
+	if why != "" {
+		return wrong(why)
 	}
-	var why string
+	r.Text = text
 	switch kind {
 	case kindNeed:
 		why = r.splitAnswers()
