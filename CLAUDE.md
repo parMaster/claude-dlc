@@ -31,7 +31,8 @@ Add the marketplace and install individual plugins:
   - Each plugin has `.claude-plugin/plugin.json` with name, description, version, author
   - Standard subdirs (use only what's needed): `skills/`, `commands/`, `hooks/`, `scripts/`, `references/`, `agents/`
   - `agents/<name>.md` defines a custom subagent (frontmatter: `name`, `description`, `tools`). Use this — not a prompt-only "don't touch files" instruction inside a skill — whenever a spawned agent must actually be prevented from writing/editing/deleting: the `tools:` list is enforced at the tool-permission layer, so Write/Edit/NotebookEdit simply aren't callable if omitted from it.
-- `CHANGELOG.md` — version history, one section per plugin version bump
+- `taskhub/` — a Go program with its own `go.mod`: the task list that `/agterm:tasks` opens. Nothing outside the folder imports from it, and it reads no plugin files at run time. The plugin calls its commands by name and updates separately, so a command name never goes away. Its release tags hold the folder's name, like `taskhub/v0.1.0`.
+- `CHANGELOG.md` — version history, one section per plugin or `taskhub` version bump
 
 ## Enforcement: Harness Before Prose
 
@@ -74,6 +75,7 @@ The sibling repo `../cc-thingz` (MIT, Umputun) is the upstream reference. When p
 
 - Test a plugin locally: `claude --plugin-dir plugins/<name>`
 - Run `bash tests/run.sh` before committing — CI runs the same script. Hook and script changes need cases there.
+- After a change in `taskhub/`, run `make test` in that folder. It runs the Go tests and the linter; CI runs the tests.
 - Reload without restarting: `/reload-plugins`
 - Installed plugins come from GitHub, not this checkout: a change reaches `/plugin marketplace update` only after it is pushed. Push before telling the user to update or reload.
 - Skills appear in `/` autocomplete the same as `commands/*.md` files — `commands/` is legacy-only now; use `skills/<name>/SKILL.md` for anything new. Both share one frontmatter schema (`description`, `argument-hint`, `disable-model-invocation`, `user-invocable`, `allowed-tools`, ...) and the same `$ARGUMENTS`/`$0`/`$name` argument substitution.

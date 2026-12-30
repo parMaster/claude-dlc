@@ -1,4 +1,4 @@
-"""Editing agterm's hooks.conf and keymap.conf, shared by the setups of the sidebar panel and the task list."""
+"""Editing agterm's hooks.conf and keymap.conf, for the setup of the sidebar panel."""
 
 # agterm may run macOS's system Python 3.9, which needs this for `list | None` hints
 from __future__ import annotations

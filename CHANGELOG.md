@@ -4,6 +4,19 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## taskhub 0.1.0 - 2026-12-30
+
+- The task list is now one Go binary, in the `taskhub/` folder. It holds the store, the server and the page, and
+  installs with `go install github.com/parMaster/claude-dlc/taskhub@latest`.
+- It opens the store of the Python version and stops its server. `taskhub setup` replaces the Python lines in
+  `hooks.conf` and `keymap.conf`, and keeps a shortcut you changed.
+
+## agterm 4.3.0 - 2026-12-30
+
+- `/agterm:tasks` runs `taskhub setup`, and shows how to install `taskhub` when it is missing. The Python version of
+  the task list is gone.
+- The approve hook approves `taskhub setup` and `taskhub open` instead of the Python script's calls.
+
 ## agterm 4.2.0 - 2026-12-30
 
 - New skill `/agterm:tasks`: a list of all your tasks in a sidebar row of its own. A new task takes one line, and

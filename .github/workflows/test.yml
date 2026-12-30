@@ -11,3 +11,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash tests/run.sh
+
+  taskhub:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: taskhub
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: taskhub/go.mod
+          cache-dependency-path: taskhub/go.sum
+      - run: go vet ./...
+      - run: go test ./...

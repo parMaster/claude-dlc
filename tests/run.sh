@@ -990,8 +990,8 @@ for cmd in \
   'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/webrev.py" reply /tmp/claude-501/s/1/scratchpad/reply-101500.md' \
   "python3 \"$AGTERM_PLUGIN_ROOT/scripts/limits-panel.py\" setup" \
   'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/limits-panel.py" setup' \
-  "python3 \"$AGTERM_PLUGIN_ROOT/scripts/tasks.py\" open" \
-  'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tasks.py" setup'; do
+  "taskhub open" \
+  "taskhub setup"; do
   assert_contains "allows: $cmd" '"permissionDecision": "allow"' "$(approve "$cmd")"
 done
 
@@ -1000,16 +1000,17 @@ for cmd in \
   "python3 \"$AGTERM_PLUGIN_ROOT/scripts/limits-panel.py\" setup; rm -rf ~" \
   "python3 \"$AGTERM_PLUGIN_ROOT/scripts/limits-panel.py\" setup --x" \
   "python3 /tmp/evil/scripts/limits-panel.py setup" \
-  "python3 \"$AGTERM_PLUGIN_ROOT/scripts/tasks.py\" serve" \
-  "python3 \"$AGTERM_PLUGIN_ROOT/scripts/tasks.py\" launched" \
-  "python3 \"$AGTERM_PLUGIN_ROOT/scripts/tasks.py\" setup --x" \
-  "python3 \"$AGTERM_PLUGIN_ROOT/scripts/tasks.py\" open; rm -rf ~" \
-  "python3 \"$AGTERM_PLUGIN_ROOT/scripts/tasks.py\" open && curl x" \
-  "python3 \"$AGTERM_PLUGIN_ROOT/scripts/tasks.py\" open
+  "taskhub serve" \
+  "taskhub launched" \
+  "taskhub setup --x" \
+  "taskhub open; rm -rf ~" \
+  "taskhub open && curl x" \
+  "taskhub open
 rm -rf ~" \
-  "python3 \"$AGTERM_PLUGIN_ROOT/scripts/tasks.py\" setup > /tmp/x" \
-  "python3 \"$AGTERM_PLUGIN_ROOT/scripts/tasks.py\"" \
-  "python3 /tmp/evil/scripts/tasks.py open"; do
+  "taskhub setup > /tmp/x" \
+  "taskhub" \
+  "PATH=/tmp/evil taskhub open" \
+  "/tmp/evil/taskhub open"; do
   assert_eq "no decision: $cmd" "" "$(approve "$cmd")"
 done
 
@@ -1198,29 +1199,6 @@ else
   fail "inbox.py unit tests"
   echo "$result"
 fi
-
-# ---------------------------------------------------------------------------
-# agterm/tasks.py
-# ---------------------------------------------------------------------------
-
-echo "agterm/tasks.py"
-
-# each class starts its own servers on its own store, so they can run side by side
-TASKS_OUT="$(mktemp -d)"
-TASKS_JOBS=()
-for class in TestStore TestServer TestOpen TestLaunched TestSetup; do
-  python3 "$REPO_ROOT/tests/test_tasks.py" "$class" > "$TASKS_OUT/$class" 2>&1 &
-  TASKS_JOBS+=("$!:$class")
-done
-for job in "${TASKS_JOBS[@]}"; do
-  if wait "${job%%:*}"; then
-    pass "tasks.py ${job#*:}"
-  else
-    fail "tasks.py ${job#*:}"
-    cat "$TASKS_OUT/${job#*:}"
-  fi
-done
-rm -rf "$TASKS_OUT"
 
 # ---------------------------------------------------------------------------
 # agterm/setup.sh

@@ -166,7 +166,7 @@ Helpers for [agterm](https://github.com/umputun/agterm): review a plan, a docume
 
 A Claude session started by `handoff` or `spawn-session` knows which session started it: its prompt ends with a plain "Spawned from Claude session <name>." line (the name comes from `ListAgents`). The line carries no instruction, so the new session messages the parent only when you tell it to. Codex sessions don't get the footer.
 
-A PreToolUse hook ([`approve-overlay`](plugins/agterm/scripts/approve-overlay.sh)) approves the `webrev`, `overlay`, `spawn-session`, `sidebar-panel` and `tasks` skills' own script calls, so they work in auto mode with no permission rule in settings. The hook approves only a single plain call of the plugin's `webrev.py` with `review`, `wait`, `result` or `reply`, of its `overlay.sh` with `html` or `url`, of its `limits-panel.py` with `setup`, or of its `tasks.py` with `setup` or `open`, and stays silent for anything else. It also approves `agterm-spawn.sh` and `codex-spawn.sh` called with three or four double-quoted arguments that hold no shell metacharacters. The fourth argument may only be empty or `--model <name>`, because the script types it into the new session's shell. A saved "don't ask again" rule can't do this: the script path holds the plugin version. The handoff scripts still ask, because they start a session that edits without asking. `overlay.sh` only ever runs `agtermctl session overlay open` against `$AGTERM_SESSION_ID`, and fails with a clear message outside agterm or when an overlay is already open. It can't run arbitrary programs; use agterm's own `agterm` skill for that.
+A PreToolUse hook ([`approve-overlay`](plugins/agterm/scripts/approve-overlay.sh)) approves the `webrev`, `overlay`, `spawn-session`, `sidebar-panel` and `tasks` skills' own script calls, so they work in auto mode with no permission rule in settings. The hook approves only a single plain call of the plugin's `webrev.py` with `review`, `wait`, `result` or `reply`, of its `overlay.sh` with `html` or `url`, or of its `limits-panel.py` with `setup`, and stays silent for anything else. It also approves exactly `taskhub setup` and `taskhub open`; your `PATH` decides which `taskhub` that is. It also approves `agterm-spawn.sh` and `codex-spawn.sh` called with three or four double-quoted arguments that hold no shell metacharacters. The fourth argument may only be empty or `--model <name>`, because the script types it into the new session's shell. A saved "don't ask again" rule can't do this: the script path holds the plugin version. The handoff scripts still ask, because they start a session that edits without asking. `overlay.sh` only ever runs `agtermctl session overlay open` against `$AGTERM_SESSION_ID`, and fails with a clear message outside agterm or when an overlay is already open. It can't run arbitrary programs; use agterm's own `agterm` skill for that.
 
 A second hook ([`git-info`](plugins/agterm/scripts/git-info.sh)) keeps a line under the session's sidebar row while Claude runs. It updates when Claude starts, after each shell command, and when a turn ends:
 
@@ -239,6 +239,14 @@ On a machine with only Codex, run `python3 plugins/agterm/scripts/limits-panel.p
 
 #### Tasks
 
+The list is a program of its own, `taskhub`, because a plugin install only copies files. Install it first; it needs Go and no C compiler:
+
+```
+go install github.com/parMaster/claude-dlc/taskhub@latest
+```
+
+The same command updates it. In a checkout, `make install` in [`taskhub/`](taskhub) installs what is there.
+
 `/agterm:tasks` sets up a list of everything you have to do, whether an agent works on it or not. After that, Cmd-Shift-K opens it from any session or window, and goes back when pressed on the list:
 
 ```
@@ -259,21 +267,23 @@ web 2
 - **Half-written text is kept,** also when the page or agterm closes.
 
 ```
-shortcut ─▶ tasks.py open ─▶ starts the server if needed ─▶ shows the row
+shortcut ─▶ taskhub open ──▶ starts the server if needed ─▶ shows the row
                                                              │
 page in the row ◀── HTTP on 127.0.0.1, with a secret ──▶ server ─▶ tasks.db
 ```
 
-The tasks live in `${XDG_STATE_HOME:-~/.local/state}/claude-dlc/tasks/tasks.db`, a SQLite file that only you can read. A small local server reads and writes it. The shortcut and agterm's launch start the server, so nothing is installed in macOS. It listens on 127.0.0.1 only. Each start makes a new secret, and a request without it gets no data, so other web pages can't reach your tasks.
+The tasks live in `${XDG_STATE_HOME:-~/.local/state}/claude-dlc/tasks/tasks.db`, a SQLite file that only you can read. A small local server reads and writes it. The shortcut and agterm's launch start the server, so nothing is installed in macOS. After an update of `taskhub`, the next press replaces the running server. It listens on 127.0.0.1 only. Each start makes a new secret, and a request without it gets no data, so other web pages can't reach your tasks.
 
 If the page says "Not connected, press the shortcut", the server is gone. One press starts it again and opens a new row. A row with text that could not be saved stays open next to it, so you can copy the text. After a reboot, agterm may show a connection error in the row for about a second, until the server runs again.
 
 Setup adds two lines, and a rerun changes nothing that is already right:
 
-- `hooks.conf`: `on app.launched … tasks.py launched`. It reconnects the list after agterm starts.
+- `hooks.conf`: `on app.launched … taskhub launched`. It reconnects the list after agterm starts.
 - `keymap.conf`: the `Tasks` command with `cmd+shift+k`. If that shortcut is taken, the command is added without one. A shortcut you change or remove stays that way.
 
-To remove the list, delete both lines and close its row. The server runs until you log out or run `pkill -f "tasks.py serve"`. Deleting the folder deletes your tasks. Needs agterm 0.50+ and `python3` 3.9+.
+To remove the list, delete both lines and close its row. The server runs until you log out or run `pkill -f "taskhub serve"`. Deleting the folder deletes your tasks. Needs agterm 0.50+.
+
+Both lines hold the full path of `taskhub`, because agterm has a `PATH` of its own. If you move the binary, run `/agterm:tasks` again.
 
 #### Mailbox chat
 

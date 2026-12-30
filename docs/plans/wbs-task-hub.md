@@ -125,8 +125,7 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 | Questions pinned to a document | `webrev.py` |
 | Follow CI and wake the session on red | `inbox.py` |
 | Page style and markdown rendering | `assets/shared.css`, `assets/shared.js` |
-| Task store, server and page, as a Python prototype | `tasks.py`, `assets/tasks.html` |
-| Lines in `hooks.conf` and `keymap.conf` | `agterm_conf.py` |
+| Task store, server, page and the setup of agterm's lines | the Go program in `taskhub/` |
 
 ## Iterations
 
@@ -144,7 +143,7 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 
 ### Iteration 1b: Go port
 - **Tickets:** T23
-- **Status:** not started
+- **Status:** done
 - **Grouping rationale:** Ungrouped, stands alone. It comes before agents report, because every later iteration adds to the server and the store.
 - **What you get:** The same list, with the same shortcut and the same tasks, from one Go binary.
 - **Done when:** the binary has replaced `tasks.py`, tasks saved by the prototype are still there, and `tasks.py` with its tests is deleted.
@@ -281,3 +280,4 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 - 2026-12-30: Iteration 1 done, shipped as `/agterm:tasks` in agterm 4.2.0.
 - 2026-12-30: Ground rules changed: the hub is a Go binary in its own folder of this repo, not Python. Iteration 1b (Go port, T23) added before iteration 2. The Python version of iteration 1 is a prototype.
 - 2026-12-30: Iteration 1b (Go port) kicked off for planning.
+- 2026-12-30: Iteration 1b done: the task list is the Go program `taskhub` 0.1.0, and the Python version is deleted.

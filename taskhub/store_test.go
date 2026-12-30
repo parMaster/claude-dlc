@@ -1,0 +1,203 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func (b *sandbox) store(steps [][]string) *store {
+	b.Helper()
+	st, err := openStore(b.Context(), b.db, steps)
+	b.ok(err)
+	b.Cleanup(func() { _ = st.db.Close() })
+	return st
+}
+
+func (b *sandbox) add(st *store, key string) int64 {
+	b.Helper()
+	id, err := st.addTask(b.Context(), key, "t", "web")
+	b.ok(err)
+	return id
+}
+
+func (b *sandbox) snapshot(st *store) *snapshot {
+	b.Helper()
+	snap, err := st.snapshot(b.Context())
+	b.ok(err)
+	return snap
+}
+
+// sql runs statements on the store past the code under test.
+func (b *sandbox) sql(statements ...string) {
+	b.Helper()
+	db, err := sql.Open("sqlite3", "file:"+b.db)
+	b.ok(err)
+	defer func() { _ = db.Close() }()
+	for _, statement := range statements {
+		_, err := db.ExecContext(b.Context(), statement)
+		b.ok(err)
+	}
+}
+
+func (b *sandbox) wantNewer(err error) {
+	b.Helper()
+	if told := userError(""); !errors.As(err, &told) || !strings.Contains(err.Error(), "newer taskhub") {
+		b.Errorf("got %v, want a refusal of a newer store", err)
+	}
+}
+
+func TestNumbersAreNeverReused(t *testing.T) {
+	b := newSandbox(t)
+	st := b.store(migrations())
+	for i, key := range []string{"a", "b", "c"} {
+		equal(t, "number", b.add(st, key), int64(i+1))
+	}
+	b.sql("DELETE FROM tasks WHERE id = 3")
+	equal(t, "number after a delete", b.add(st, "d"), 4)
+}
+
+func TestARepeatedSaveMakesOneTaskAndOneNote(t *testing.T) {
+	b := newSandbox(t)
+	st := b.store(migrations())
+	first := b.add(st, "a")
+	equal(t, "number", b.add(st, "a"), first)
+	b.ok(st.addNote(t.Context(), "n", 1, "hi"))
+	b.ok(st.addNote(t.Context(), "n", 1, "hi"))
+	snap := b.snapshot(st)
+	if len(snap.Tasks) != 1 || len(snap.Tasks[0].Notes) != 1 || snap.Tasks[0].Notes[0].Text != "hi" {
+		t.Errorf("got %s", toJSON(t, snap))
+	}
+}
+
+const writes = 25
+
+// parallelWriter is one of the processes of TestParallelWritersLoseNothing.
+func parallelWriter(path, name string) error {
+	ctx := context.Background()
+	st, err := openStore(ctx, path, migrations())
+	if err != nil {
+		return err
+	}
+	for i := range writes {
+		id, err := st.addTask(ctx, fmt.Sprintf("%s-%d", name, i), "t", "web")
+		if err != nil {
+			return err
+		}
+		if err := st.addNote(ctx, fmt.Sprintf("%s-%d", name, i), id, "x"); err != nil {
+			return err
+		}
+		if _, err := st.addTask(ctx, fmt.Sprintf("shared-%d", i), "t", "web"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func TestParallelWritersLoseNothing(t *testing.T) {
+	b := newSandbox(t)
+	st := b.store(migrations())
+	t.Setenv("TASKHUB_TEST_AS", "writer")
+	var writers []*exec.Cmd
+	for i := range 4 {
+		w := b.process(b.db, fmt.Sprint(i))
+		b.ok(w.Start())
+		writers = append(writers, w)
+	}
+	for _, w := range writers {
+		if err := w.Wait(); err != nil {
+			t.Error(err)
+		}
+	}
+	notes, snap := 0, b.snapshot(st)
+	for _, task := range snap.Tasks {
+		notes += len(task.Notes)
+	}
+	equal(t, "tasks and notes", []int{len(snap.Tasks), notes}, []int{len(writers)*writes + writes, len(writers) * writes})
+}
+
+func TestAnOlderStoreMovesUp(t *testing.T) {
+	b := newSandbox(t)
+	older := b.store(migrations())
+	b.add(older, "a")
+	newer := b.store(append(migrations(), []string{"ALTER TABLE tasks ADD COLUMN agent TEXT"}))
+	b.sql("UPDATE tasks SET agent = 'x'")
+	equal(t, "tasks", len(b.snapshot(newer).Tasks), 1)
+	b.add(newer, "b")
+	before := b.read(b.db)
+	// the server that still runs the older code must not write either
+	_, err := older.addTask(t.Context(), "c", "t", "web")
+	b.wantNewer(err)
+	if b.read(b.db) != before {
+		t.Error("the refused write changed the store")
+	}
+}
+
+func TestAFailedStepChangesNothing(t *testing.T) {
+	b := newSandbox(t)
+	b.add(b.store(migrations()), "a")
+	before := b.read(b.db)
+	if _, err := openStore(t.Context(), b.db, append(migrations(), []string{"CREATE TABLE x (a)", "nonsense"})); err == nil {
+		t.Error("the broken step passed")
+	}
+	if b.read(b.db) != before {
+		t.Error("the failed step changed the store")
+	}
+}
+
+func TestANewerStoreIsRefusedUnchanged(t *testing.T) {
+	b := newSandbox(t)
+	b.sql("CREATE TABLE future (x)", "PRAGMA user_version = 99")
+	before := b.read(b.db)
+	_, err := openStore(t.Context(), b.db, migrations())
+	b.wantNewer(err)
+	if b.read(b.db) != before {
+		t.Error("the store was changed")
+	}
+}
+
+func TestAStoreOfThePrototypeOpens(t *testing.T) {
+	b := newSandbox(t)
+	b.write(b.db, b.read(filepath.Join("testdata", "prototype.db")))
+	st := b.store(migrations())
+	snap := b.snapshot(st)
+	var got []string
+	for _, task := range snap.Tasks {
+		if task.Changed < 1.7e9 {
+			t.Errorf("#%d changed at %v", task.ID, task.Changed)
+		}
+		got = append(got, fmt.Sprintf("%d|%s|%s|%s|%d", task.ID, task.Title, task.Project, task.State, len(task.Notes)))
+	}
+	equal(t, "tasks", got, []string{"3|Button überlaps the footer <b>|web|left|0",
+		"2|Answer the customer about the export|support|needs|0", "1|Write the release notes|web|done|2"})
+	equal(t, "note", snap.Tasks[2].Notes[1].Text, "second line\nof a note")
+	equal(t, "drafts", snap.Drafts, map[string]string{"new": "half a ta", "note:2": "half a no"})
+	equal(t, "the next number", b.add(st, "k4"), 4)
+	equal(t, "a key of the prototype", b.add(st, "k1"), 1)
+}
+
+func TestADeletedStoreIsNotWrittenTo(t *testing.T) {
+	b := newSandbox(t)
+	st := b.store(migrations())
+	b.add(st, "a")
+	b.ok(os.Remove(b.db))
+	if _, err := st.addTask(t.Context(), "b", "t", "web"); err == nil {
+		t.Error("the task went into a deleted file")
+	}
+}
+
+func TestAStorePathWithSpecialCharacters(t *testing.T) {
+	b := newSandbox(t)
+	b.db = filepath.Join(b.data, "a b?c#d%20.db")
+	b.add(b.store(migrations()), "a")
+	if _, err := os.Stat(b.db); err != nil {
+		t.Error(err)
+	}
+	equal(t, "tasks after a reopen", len(b.snapshot(b.store(migrations())).Tasks), 1)
+}

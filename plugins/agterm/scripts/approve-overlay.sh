@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # PreToolUse hook (Bash): approves a single plain call of this plugin's
 # overlay.sh with a viewer kind (html, url), of its webrev.py with review,
-# wait, result or reply, of limits-panel.py setup, of tasks.py setup or open, or of
-# agterm-spawn.sh / codex-spawn.sh, so opening a page or spawning a session works
-# without a permission rule in settings. A saved rule can't do it: the script
-# path holds the plugin version. Skill allowed-tools can't either: it doesn't
-# bypass the auto-mode classifier.
+# wait, result or reply, of limits-panel.py setup, or of agterm-spawn.sh /
+# codex-spawn.sh, so opening a page or spawning a session works without a
+# permission rule in settings. A saved rule can't do it: the script path holds
+# the plugin version. Skill allowed-tools can't either: it doesn't bypass the
+# auto-mode classifier. It also approves `taskhub setup` and `taskhub open`.
 #
 # Anything else gets no output, leaving the normal permission flow in charge;
 # this hook never denies.
@@ -65,11 +65,11 @@ if REST=$(strip_prefix python3 limits-panel.py); then
   exit 0
 fi
 
-# tasks.py: only the bare `setup` and `open`, which write the list's own files and show it
-if REST=$(strip_prefix python3 tasks.py); then
-  case "$REST" in setup | open) allow "agterm task list: set up and open it" ;; esac
-  exit 0
-fi
+# taskhub, a binary the user installed: only the bare `setup` and `open`, which write
+# the list's own files and show it. Its name is looked up on the PATH, like python3.
+case "$COMMAND" in
+  "taskhub setup" | "taskhub open") allow "agterm task list: set up and open it" ;;
+esac
 
 # Spawn scripts: "<cwd>" "<name>" "<prompt file>" ["<flags>"]. The script types
 # the flags raw into the new session's shell, so they may only pick a model.

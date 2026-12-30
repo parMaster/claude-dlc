@@ -14,7 +14,15 @@ Run exactly this form, one plain command, so the plugin's hook approves it
 without a prompt:
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/tasks.py" setup
+taskhub setup
+```
+
+If the shell says `command not found`, the binary is missing. Show the user this
+command, say that it needs Go and that the folder of Go's binaries (`~/go/bin` by
+default) must be on the `PATH`, and stop. Don't install it yourself:
+
+```
+go install github.com/parMaster/claude-dlc/taskhub@latest
 ```
 
 If it printed only `opened the task list`, say that and stop. Otherwise pass on
@@ -25,6 +33,8 @@ in one or two sentences what applies:
 - **`added the Tasks command`** — agterm's `keymap.conf` got one command. Name
   its shortcut: it opens the list from anywhere, and goes back when pressed on
   the list.
+- **`updated the Tasks command`** — the command now runs this `taskhub`. Its
+  shortcut stayed as it was.
 - **`without a shortcut`** — the default shortcut is taken. The user can put
   another one after `command "Tasks"` in `keymap.conf`, then run
   `agtermctl keymap reload`. Until then the command is in agterm's palette.
