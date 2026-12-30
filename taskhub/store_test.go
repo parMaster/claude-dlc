@@ -139,6 +139,25 @@ func TestAnOlderStoreMovesUp(t *testing.T) {
 	}
 }
 
+func TestAnAgentOfVersion2CanStillReport(t *testing.T) {
+	b := newSandbox(t)
+	b.add(b.store(migrations()[:2]), "a")
+	b.sql("INSERT INTO starts (task, agent, session, pane, created, used) VALUES (1, 'claude', 's', 'p', 1, 2)",
+		`INSERT INTO reports (task, start, kind, stage, text, answers, recommended, created)
+			VALUES (1, 1, 'stage', 'planning', 'Before', '[]', -1, 3)`)
+	st := b.store(migrations())
+	got := b.snapshot(st).Tasks[0].Agent
+	if got.Last.Text != "Before" || got.Plan != nil || got.Ending != nil || !got.Open {
+		t.Errorf("got %s", toJSON(t, got))
+	}
+	all, err := st.watched(t.Context())
+	b.ok(err)
+	equal(t, "watched agents", len(all), 0)
+	_, err = st.addReport(t.Context(), "s", "p", &report{Kind: kindFinish, Text: "After"})
+	b.ok(err)
+	equal(t, "state", b.snapshot(st).Tasks[0].State, "done")
+}
+
 func TestAFailedStepChangesNothing(t *testing.T) {
 	b := newSandbox(t)
 	b.add(b.store(migrations()), "a")

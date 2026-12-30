@@ -41,9 +41,11 @@ An agent that the list started reports on its task with these. The text comes in
 
   taskhub stage <name>   what it is doing: analyzing, planning, implementing, reviewing, finalizing or waiting
   taskhub need           a question to the user, with an answer per line at the end: "- " or, if recommended, "* "
-  taskhub finish         the task is done, with this result
+  taskhub plan <number>  the steps of the task, one per line, and the number of the one it is at
+  taskhub finish         the task is done, with this result; refused while later steps are open
 
   taskhub agent <start number>   the command of a session that the list opens; it becomes the agent
+  taskhub turn                   for the agterm plugin's hooks in that session: a turn began or ended, as JSON
 
   <data> is $TASKHUB_DATA if that is set, for a test build with a list of its own.
   <data>/tasks.db     the store: tasks, notes and half-written text
@@ -96,6 +98,8 @@ func (h *hub) command(name string) func(context.Context) error {
 		return h.launched
 	case "serve":
 		return h.serve
+	case "turn":
+		return h.turn
 	}
 	return nil
 }
@@ -103,7 +107,7 @@ func (h *hub) command(name string) func(context.Context) error {
 // withArguments returns what a command that checks its own arguments stands for, or nil.
 func (h *hub) withArguments(name string, args []string) func(context.Context) error {
 	switch name {
-	case kindStage, kindNeed, kindFinish:
+	case kindStage, kindNeed, kindFinish, kindPlan:
 		return func(ctx context.Context) error { return h.report(ctx, name, args) }
 	case "agent":
 		return func(ctx context.Context) error { return h.agent(ctx, args) }

@@ -182,10 +182,10 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 
 ### Iteration 2b: Steps and silence
 - **Tickets:** T6, T24
-- **Status:** not started
+- **Status:** done
 - **Grouping rationale:** Both make the row tell the truth about work in progress: how far it is, and whether it still runs.
 - **What you get:** The row shows "step 3 of 5". It turns orange when an agent stops, or its session closes, without saying that it finished or needs something.
-- **Command:** `plan <current> '<step>' …`: steps the user can see done, not the agent's own checklist. From now on, `finish` refuses while steps are open.
+- **Command:** `plan <current>`, with one step per line in a quoted heredoc: steps the user can see done, not the agent's own checklist. From now on, `finish` refuses while steps are open.
 - **Done when:** killing the session of a running task turns its row into "needs me", and so does an agent that ends its turn without a report.
 - **Watch for:** a turn can end while something still runs in the background, such as tests. That is not silence yet.
 - **INVEST notes:** needs iteration 2a. The first one to be built through the hub.
@@ -296,3 +296,5 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 - 2026-12-30: Iteration 1b done: the task list is the Go program `taskhub` 0.1.0, and the Python version is deleted.
 - 2026-12-30: Iteration 2 split into 2a (agents report) and 2b (steps and silence), so real work can run through the hub sooner. Iteration 2a kicked off for planning.
 - 2026-12-30: Iteration 2a done: `taskhub` 0.2.0 starts Claude on a task and shows its reports. It needs agterm plugin 4.4.0.
+- 2026-12-30: Iteration 2b (Steps and silence) kicked off for planning.
+- 2026-12-30: Iteration 2b done: `taskhub` 0.3.0 shows a task's steps and notices an agent that went silent. It needs agterm plugin 4.5.0.

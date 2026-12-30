@@ -3,16 +3,20 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unicode/utf8"
 )
 
@@ -22,7 +26,21 @@ const (
 
 	maxReport      = 64 << 10
 	maxSuggestions = 6
+	maxSteps       = 20
+	// This much of an agent's last message is kept, in characters.
+	maxLastWords = 2000
+
+	// The hooks of the plugin do something only in a session that has this variable.
+	startVariable = "TASKHUB_START"
+
+	// The server looks for agents that ended this often.
+	watchPause = 3 * time.Second
+	// The birth of a process is only known to the second, and Linux works it out anew each time.
+	bornSlack = 2
 )
+
+// stepMark is a list marker that an agent may put in front of a step.
+var stepMark = regexp.MustCompile(`^(?:[-*]|\d{1,2}[.)])\s+`)
 
 func stages() []string {
 	return []string{"analyzing", "planning", "implementing", "reviewing", "finalizing", stageWaiting}
@@ -62,7 +80,8 @@ func (s *server) startTask(ctx context.Context, id int64) error {
 	if !isDir(w.folder) {
 		return userError("The folder " + fromHome(w.folder) + " doesn't exist. Change it on the task.")
 	}
-	if w.session != "" {
+	// a dead agent doesn't block its task, even while agterm still holds the session open
+	if w.session != "" && !w.process.isGone(ctx) {
 		everything, err := sessions(ctx)
 		if err != nil {
 			return err
@@ -210,17 +229,22 @@ func (h *hub) agent(ctx context.Context, args []string) error {
 	if err := reachable(binary); err != nil {
 		return err
 	}
+	// this process becomes the agent and keeps its number; when it is not known, the agent works all the same
+	own, _ := ownProcess(ctx) //nolint:errcheck // see above
 	st, err := openOwnStore(ctx)
 	if err != nil {
 		return err
 	}
-	t, err := st.takeStart(ctx, start, session, pane)
+	t, err := st.takeStart(ctx, start, session, pane, own)
 	if err := errors.Join(err, st.db.Close()); err != nil {
 		return err
 	}
 	program, err := exec.LookPath(claude)
 	if err != nil {
 		return userError("There is no program " + claude + " on the PATH. Install it, close this session, and press Start again.")
+	}
+	if err := os.Setenv(startVariable, args[0]); err != nil {
+		return err
 	}
 	// the files that the agent creates are the user's own, not part of the private store
 	syscall.Umask(h.umask)
@@ -251,6 +275,21 @@ REPORT
 
 The stages are analyzing, planning, implementing, reviewing, finalizing, and waiting.
 Use waiting when something outside holds you up, such as CI.
+
+If the task has more than one result that the user can see, report its steps early, about two to seven of them.
+A step is something the user can see done, not an item of your own checklist. The number is the step you are at:
+
+taskhub plan 2 <<'REPORT'
+Find the callers of the old parser
+Change them
+Run the tests
+REPORT
+
+Send the whole list again when you reach the next step, or when the steps change.
+"finish" is refused while steps after the current one are open.
+
+Never end a turn in silence, because the list then shows the task as stopped. Report need, finish or stage waiting first.
+Only a command that still runs in the background is fine, because you go on when it ends.
 
 Before you end a turn with a question to the user, report the question:
 
@@ -296,21 +335,39 @@ func reportForm(kind string) string {
 	case kindNeed:
 		return "Use: taskhub need <<'REPORT', then the question, then an answer per line with \"- \" (\"* \" for the one you recommend), " +
 			"then a line with REPORT"
+	case kindPlan:
+		return "Use: taskhub plan <number of the current step> <<'REPORT', then one step per line, then a line with REPORT"
 	}
 	return "Use: taskhub finish <<'REPORT', then the result, then a line with REPORT"
+}
+
+// readArgs takes the name of the stage or the number of the step. It returns what is wrong with the arguments, if anything.
+func (r *report) readArgs(args []string) string {
+	switch {
+	case r.Kind == kindStage && len(args) == 1:
+		if r.Stage = args[0]; !slices.Contains(stages(), r.Stage) {
+			return fmt.Sprintf("There is no stage %q.", r.Stage)
+		}
+	case r.Kind == kindPlan && len(args) == 1:
+		current, err := strconv.Atoi(args[0])
+		if err != nil {
+			return fmt.Sprintf("%q is not a number.", args[0])
+		}
+		r.plan = &plan{Current: current}
+	case r.Kind == kindPlan:
+		return "Give the number of the current step, and the steps through standard input."
+	case r.Kind == kindStage || len(args) > 0:
+		return "The text goes in through standard input."
+	}
+	return ""
 }
 
 // readReport returns the report that a command was given.
 func readReport(in io.Reader, kind string, args []string) (*report, error) {
 	wrong := func(why string) (*report, error) { return nil, userError(why + " " + reportForm(kind)) }
 	r := &report{Kind: kind, Recommended: -1}
-	switch {
-	case kind == kindStage && len(args) == 1:
-		if r.Stage = args[0]; !slices.Contains(stages(), r.Stage) {
-			return wrong(fmt.Sprintf("There is no stage %q.", r.Stage))
-		}
-	case kind == kindStage || len(args) > 0:
-		return wrong("The text goes in through standard input.")
+	if why := r.readArgs(args); why != "" {
+		return wrong(why)
 	}
 	if isTerminal(in) {
 		return wrong("The text is missing.")
@@ -328,10 +385,15 @@ func readReport(in io.Reader, kind string, args []string) (*report, error) {
 	case r.Text == "":
 		return wrong("The text is missing.")
 	}
-	if kind == kindNeed {
-		if why := r.splitAnswers(); why != "" {
-			return wrong(why)
-		}
+	var why string
+	switch kind {
+	case kindNeed:
+		why = r.splitAnswers()
+	case kindPlan:
+		why = r.plan.readSteps(r.Text)
+	}
+	if why != "" {
+		return wrong(why)
 	}
 	return r, nil
 }
@@ -398,4 +460,208 @@ func (r *report) splitAnswers() string {
 		return "The question is missing."
 	}
 	return ""
+}
+
+// readSteps takes one step from each line. It returns what is wrong with them, if anything.
+func (p *plan) readSteps(text string) string {
+	for line := range strings.Lines(text) {
+		if step := stepMark.ReplaceAllString(strings.TrimSpace(line), ""); step != "" {
+			p.Steps = append(p.Steps, step)
+		}
+	}
+	switch {
+	case len(p.Steps) > maxSteps:
+		return fmt.Sprintf("These are %d steps, and the most is %d.", len(p.Steps), maxSteps)
+	case p.Current < 1 || p.Current > len(p.Steps):
+		return fmt.Sprintf("There is no step %d in a list of %d.", p.Current, len(p.Steps))
+	}
+	return ""
+}
+
+// --- a turn begins or ends
+
+// turnEvent is what a hook of the agent says about a turn.
+type turnEvent struct {
+	Name string `json:"hook_event_name"`
+	// Subagent is set when the event is not about the agent itself
+	Subagent   string `json:"agent_id"`
+	LastWords  string `json:"last_assistant_message"`
+	Error      string `json:"error"`
+	Background []struct {
+		Type, Description, Command string
+	} `json:"background_tasks"`
+	Wakeups []struct{} `json:"session_crons"`
+}
+
+// ending returns how the turn ended; the kind is "" when this is not the end of one.
+func (e *turnEvent) ending() (kind, text string) {
+	switch e.Name {
+	case "Stop":
+		var work []string
+		for _, b := range e.Background {
+			work = append(work, cmp.Or(b.Description, b.Command, b.Type))
+		}
+		if len(e.Wakeups) > 0 {
+			work = append(work, "a scheduled wake-up")
+		}
+		if len(work) > 0 {
+			return endBackground, strings.Join(work, "; ")
+		}
+		return endSilent, e.LastWords
+	case "StopFailure":
+		return endError, cmp.Or(e.LastWords, e.Error)
+	case "Interrupt":
+		return endInterrupted, e.LastWords
+	}
+	return "", ""
+}
+
+// turn notes what a hook says about the agent's turn. It prints nothing, because the agent would read it.
+func (h *hub) turn(ctx context.Context) error {
+	var e turnEvent
+	if err := json.NewDecoder(h.in).Decode(&e); err != nil {
+		return err
+	}
+	kind, text := e.ending()
+	if e.Subagent != "" || (kind == "" && e.Name != "UserPromptSubmit") {
+		return nil
+	}
+	session, pane, err := ownPane()
+	if err != nil {
+		return err
+	}
+	st, err := openOwnStore(ctx)
+	if err != nil {
+		return err
+	}
+	if kind == "" {
+		err = st.beginTurn(ctx, session, pane)
+	} else {
+		err = st.endTurn(ctx, session, pane, kind, shortened(strings.TrimSpace(text)))
+	}
+	return errors.Join(err, st.db.Close())
+}
+
+// shortened cuts a long text between two characters.
+func shortened(text string) string {
+	if letters := []rune(text); len(letters) > maxLastWords {
+		return string(letters[:maxLastWords]) + "…"
+	}
+	return text
+}
+
+// --- the agent's process
+
+// process is a process by its number and its birth, because the system uses a number again.
+type process struct {
+	pid  int
+	born float64
+}
+
+// births returns when each of the processes that still run was born, in seconds since 1970.
+func births(ctx context.Context, pids ...int) (map[int]float64, error) {
+	list := make([]string, 0, len(pids))
+	for _, pid := range pids {
+		list = append(list, strconv.Itoa(pid))
+	}
+	var stderr strings.Builder
+	cmd := exec.CommandContext(ctx, "ps", "-o", "pid=,stat=,lstart=", "-p", strings.Join(list, ",")) //nolint:gosec // only numbers
+	// it prints the local time, and the user may change the zone while an agent runs
+	cmd.Env, cmd.Stderr = append(os.Environ(), "TZ=UTC", "LC_ALL=C"), &stderr
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	// without a message, exit 1 only says that a process is gone
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1 || stderr.Len() > 0) {
+		return nil, fmt.Errorf("ps: %w", err)
+	}
+	found := map[int]float64{}
+	for line := range strings.Lines(string(out)) {
+		const columns = 7
+		f := strings.Fields(line)
+		if len(f) != columns {
+			return nil, fmt.Errorf("ps printed %q", line)
+		}
+		pid, pidErr := strconv.Atoi(f[0])
+		born, bornErr := time.Parse("Jan 2 15:04:05 2006", strings.Join(f[3:], " "))
+		if err := errors.Join(pidErr, bornErr); err != nil {
+			return nil, err
+		}
+		// a zombie has ended and only waits for its parent
+		if !strings.HasPrefix(f[1], "Z") {
+			found[pid] = float64(born.Unix())
+		}
+	}
+	return found, nil
+}
+
+func ownProcess(ctx context.Context) (process, error) {
+	pid := os.Getpid()
+	found, err := births(ctx, pid)
+	if err != nil {
+		return process{}, err
+	}
+	return process{pid, found[pid]}, nil
+}
+
+// among reports whether the process is one of those that births found.
+func (p process) among(found map[int]float64) bool {
+	born, there := found[p.pid]
+	return there && math.Abs(born-p.born) <= bornSlack
+}
+
+// isGone reports whether the process has surely ended.
+func (p process) isGone(ctx context.Context) bool {
+	if p.pid == 0 {
+		return false
+	}
+	found, err := births(ctx, p.pid)
+	return err == nil && !p.among(found)
+}
+
+// watch looks for agents that ended, until ctx is done.
+func (s *server) watch(ctx context.Context) {
+	for {
+		// a look that fails says nothing about the agents, and the next one comes soon
+		_ = s.lookForAgents(ctx) //nolint:errcheck // see above
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(watchPause):
+		}
+	}
+}
+
+func (s *server) lookForAgents(ctx context.Context) error {
+	all, err := s.store.watched(ctx)
+	if err != nil || len(all) == 0 {
+		return err
+	}
+	pids := make([]int, 0, len(all))
+	for _, w := range all {
+		pids = append(pids, w.process.pid)
+	}
+	found, err := births(ctx, pids...)
+	if err != nil {
+		return err
+	}
+	gone := slices.DeleteFunc(all, func(w watched) bool { return w.process.among(found) })
+	for _, w := range gone {
+		if err := s.store.agentGone(ctx, w.start); err != nil {
+			return err
+		}
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	// agterm may hold the session open after its command ended, and its last output can still be read there
+	everything, err := sessions(ctx)
+	if err != nil {
+		return err
+	}
+	for _, w := range gone {
+		if err := s.store.markSession(ctx, w.start, find(everything, w.session) != nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }

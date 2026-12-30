@@ -166,7 +166,7 @@ Helpers for [agterm](https://github.com/umputun/agterm): review a plan, a docume
 
 A Claude session started by `handoff` or `spawn-session` knows which session started it: its prompt ends with a plain "Spawned from Claude session <name>." line (the name comes from `ListAgents`). The line carries no instruction, so the new session messages the parent only when you tell it to. Codex sessions don't get the footer.
 
-A PreToolUse hook ([`approve-overlay`](plugins/agterm/scripts/approve-overlay.sh)) approves the `webrev`, `overlay`, `spawn-session`, `sidebar-panel` and `tasks` skills' own script calls, so they work in auto mode with no permission rule in settings. The hook approves only a single plain call of the plugin's `webrev.py` with `review`, `wait`, `result` or `reply`, of its `overlay.sh` with `html` or `url`, or of its `limits-panel.py` with `setup`, and stays silent for anything else. It also approves exactly `taskhub setup` and `taskhub open`; your `PATH` decides which `taskhub` that is. The same goes for an agent's reports, `taskhub stage <name>`, `taskhub need` and `taskhub finish`, but only with their text in one quoted heredoc and nothing after it. It also approves `agterm-spawn.sh` and `codex-spawn.sh` called with three or four double-quoted arguments that hold no shell metacharacters. The fourth argument may only be empty or `--model <name>`, because the script types it into the new session's shell. A saved "don't ask again" rule can't do this: the script path holds the plugin version. The handoff scripts still ask, because they start a session that edits without asking. `overlay.sh` only ever runs `agtermctl session overlay open` against `$AGTERM_SESSION_ID`, and fails with a clear message outside agterm or when an overlay is already open. It can't run arbitrary programs; use agterm's own `agterm` skill for that.
+A PreToolUse hook ([`approve-overlay`](plugins/agterm/scripts/approve-overlay.sh)) approves the `webrev`, `overlay`, `spawn-session`, `sidebar-panel` and `tasks` skills' own script calls, so they work in auto mode with no permission rule in settings. The hook approves only a single plain call of the plugin's `webrev.py` with `review`, `wait`, `result` or `reply`, of its `overlay.sh` with `html` or `url`, or of its `limits-panel.py` with `setup`, and stays silent for anything else. It also approves exactly `taskhub setup` and `taskhub open`; your `PATH` decides which `taskhub` that is. The same goes for an agent's reports, `taskhub stage <name>`, `taskhub plan <number>`, `taskhub need` and `taskhub finish`, but only with their text in one quoted heredoc and nothing after it. It also approves `agterm-spawn.sh` and `codex-spawn.sh` called with three or four double-quoted arguments that hold no shell metacharacters. The fourth argument may only be empty or `--model <name>`, because the script types it into the new session's shell. A saved "don't ask again" rule can't do this: the script path holds the plugin version. The handoff scripts still ask, because they start a session that edits without asking. `overlay.sh` only ever runs `agtermctl session overlay open` against `$AGTERM_SESSION_ID`, and fails with a clear message outside agterm or when an overlay is already open. It can't run arbitrary programs; use agterm's own `agterm` skill for that.
 
 A second hook ([`git-info`](plugins/agterm/scripts/git-info.sh)) keeps a line under the session's sidebar row while Claude runs. It updates when Claude starts, after each shell command, and when a turn ends:
 
@@ -270,24 +270,30 @@ web 2
 
 ```
 ○ #46  Security alert: bump the yaml parser              [Open]   6m
-       implementing  Changing the three callers of the old parser
+       implementing  step 2 of 3  Changing the three callers of the …
 ○ #44  Rate limit returns 500 instead of 429   needs me  [Open]  12m
        The fix changes the error body too. Should old clients keep …
+○ #43  Export drops the last column            needs me  [Open]   2m
+       stopped without a report  I changed the handler. The tests …
 ```
 
 - **The first start in a project asks for its folder,** and suggests the folders of open sessions. Open a task to change the folder later.
 - **The row shows what Claude last reported,** and how long ago. It turns orange when Claude asks something. The opened task shows the question with its answers.
 - **Open shows the session.** You answer there. When the session is closed, the button turns back into Start.
 - **When Claude is finished,** the task moves to "done" and keeps the result.
+- **The opened task lists the steps,** if Claude reported some, and marks the ones that are done.
+- **Silence turns the row orange too.** The row says why: Claude ended its turn without a report, hit an error or a usage limit, was interrupted with Esc, or is gone because its session closed. The opened task shows Claude's last message. Your next prompt in the session clears it, and so does the next report.
+- **Work in the background is not silence.** While a command still runs after the turn, the row names that command.
 
-Claude reports with three commands, which work only in a session that the list started:
+Claude reports with four commands, which work only in a session that the list started:
 
 | Command | State of the task |
 |---|---|
 | `taskhub stage <name>`: analyzing, planning, implementing, reviewing, finalizing | left |
 | `taskhub stage waiting`: something outside holds it up | waiting |
 | `taskhub need`: a question. Lines at its end that start with `- ` are answers, and `* ` marks the recommended one | needs me |
-| `taskhub finish`: the result | done |
+| `taskhub plan <number>`: all steps, one per line, and the number of the one it is at | left |
+| `taskhub finish`: the result. It is refused while steps after the current one are open | done |
 
 The text goes in through a quoted heredoc:
 
@@ -300,6 +306,8 @@ REPORT
 ```
 
 A report approves nothing: a push or a merge still asks you as usual.
+
+The plugin's hook [`taskhub-turn`](plugins/agterm/scripts/taskhub-turn.sh) tells `taskhub` when a turn begins or ends, and does nothing in other sessions. The server itself looks every few seconds whether Claude's process is still there.
 
 ```
 shortcut ─▶ taskhub open ──▶ starts the server if needed ─▶ shows the row

@@ -6,7 +6,7 @@
 # permission rule in settings. A saved rule can't do it: the script path holds
 # the plugin version. Skill allowed-tools can't either: it doesn't bypass the
 # auto-mode classifier. It also approves `taskhub setup` and `taskhub open`, and
-# the reports `taskhub stage`, `need` and `finish` with their text in a heredoc.
+# the reports `taskhub stage`, `plan`, `need` and `finish` with their text in a heredoc.
 #
 # Anything else gets no output, leaving the normal permission flow in charge;
 # this hook never denies.
@@ -45,7 +45,7 @@ allow() {
 # follows it.
 before_heredoc() {
   local text=$1 first call tag body line
-  local re="^([a-z -]+) <<'([A-Za-z_][A-Za-z0-9_]*)'\$"
+  local re="^([a-z0-9 -]+) <<'([A-Za-z_][A-Za-z0-9_]*)'\$"
   case "$text" in *$'\r'*) return 1 ;; esac
   first=${text%%$'\n'*}
   [ "$first" != "$text" ] || return 1
@@ -80,7 +80,7 @@ case "$COMMAND" in
   # An agent's reports on its own task. taskhub checks the name of the stage.
   # `taskhub agent` starts an agent, and no agent has a reason to call it.
   "taskhub "*)
-    [[ "$(before_heredoc "$COMMAND")" =~ ^taskhub\ (stage\ [a-z]+|need|finish)$ ]] && allow "agterm task list: report on this session's task"
+    [[ "$(before_heredoc "$COMMAND")" =~ ^taskhub\ (stage\ [a-z]+|plan\ [0-9]+|need|finish)$ ]] && allow "agterm task list: report on this session's task"
     exit 0
     ;;
 esac

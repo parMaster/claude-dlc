@@ -72,6 +72,8 @@ textarea:focus { border-color: var(--accent); }
 .card p { margin: 4px 0; color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; }
 .card ul { margin: 6px 0 8px; padding: 0; list-style: none; } .card li { padding: 1px 0; } .card li::before { content: '○ '; color: var(--faint); }
 .card li.rec::before { content: '● '; color: var(--needs); } .card li span { margin-left: 8px; font-size: 12px; color: var(--needs); }
+.card li.past { color: var(--muted); } .card li.past::before { content: '✓ '; color: var(--done); } .card li.now::before { content: '● '; color: var(--accent); }
+.said .step { margin-right: 1em; color: var(--faint); }
 .folder { display: flex; gap: 8px; margin: 8px 0; } .folder input { flex: 1; min-width: 0; padding: 5px 10px; border: 1px solid var(--rule); border-radius: 4px; outline: 0; background: var(--bg); color: var(--fg); font: inherit; }
 .folder input:focus { border-color: var(--accent); } .picks { display: flex; flex-wrap: wrap; gap: 6px; }
 .lives { margin: 0 0 10px; font-size: 12px; color: var(--faint); }
@@ -281,6 +283,22 @@ const folderForm = (t, ask) => {
 const folderLine = (t, folder) => { const line = el('div', 'lives', folder); line.append(btn('', 'change', () => askFolder(t, false))); return line; };
 
 const asks = (t) => t.state === 'needs' && t.agent && t.agent.last && t.agent.last.kind === 'need';
+// how the last turn ended without a report
+const ENDINGS = {silent: 'stopped without a report', error: 'stopped on an error', interrupted: 'interrupted', gone: 'the agent is gone', background: 'in the background'};
+const gone = (t) => Boolean(t.agent && t.agent.ending && t.agent.ending.kind === 'gone');
+const endCard = (t) => {
+  const e = t.agent.ending, text = ENDINGS[e.kind], card = el('div', t.state === 'needs' ? 'card ask' : 'card'), head = el('div', 'head', text[0].toUpperCase() + text.slice(1) + ', '), time = el('span');
+  time.dataset.at = e.at; head.append(time); card.append(head);
+  if (e.text) { const said = el('p'); said.append(linked(e.text)); card.append(said); }
+  if (t.agent.open && e.kind !== 'background') card.append(btn('act', 'Open the session', () => openSession(t)));
+  return card;
+};
+const stepsCard = (t) => {
+  const p = t.agent.plan, card = el('div', 'card'), list = el('ul'), at = t.state === 'done' ? p.steps.length + 1 : p.current;
+  p.steps.forEach((step, i) => { const li = el('li', i + 1 < at ? 'past' : i + 1 === at ? 'now' : ''); li.append(linked(step)); list.append(li); });
+  card.append(el('div', 'head', 'Steps'), list);
+  return card;
+};
 const askCard = (t) => {
   const r = t.agent.last, card = el('div', 'card ask'), head = el('div', 'head', t.agent.name[0].toUpperCase() + t.agent.name.slice(1) + ' asks, '), time = el('span');
   time.dataset.at = r.created; head.append(time);
@@ -290,16 +308,19 @@ const askCard = (t) => {
     r.answers.forEach((answer, i) => { const li = el('li', i === r.recommended ? 'rec' : ''); li.append(linked(answer)); if (i === r.recommended) li.append(el('span', '', 'recommended')); list.append(li); });
     card.append(list);
   }
-  if (t.agent.open) card.append(btn('act', 'Answer in the session', () => openSession(t)));
+  if (t.agent.open && !gone(t)) card.append(btn('act', 'Answer in the session', () => openSession(t)));
   return card;
 };
 const resultCard = (r) => { const card = el('div', 'card result'), text = el('p'); text.append(linked(r.text)); card.append(el('div', 'head', 'Result'), text); return card; };
-const agentButton = (t) => t.agent && t.agent.open ? btn('go', 'Open', () => openSession(t)) : t.state === 'done' ? el('span') : btn('go start', 'Start', () => startAgent(t));
+const agentButton = (t) => t.agent && t.agent.open && (!gone(t) || t.state === 'done') ? btn('go', 'Open', () => openSession(t)) : t.state === 'done' ? el('span') : btn('go start', 'Start', () => startAgent(t));
 const said = (t) => {
   if (!t.agent || t.state === 'done') return null;
-  const r = t.agent.last, line = el('span', 'said');
+  const r = t.agent.last, e = t.agent.ending, p = t.agent.plan, line = el('span', 'said');
+  const step = p ? [el('span', 'step', 'step ' + p.current + ' of ' + p.steps.length)] : [];
   if (asks(t)) line.append(r.text);
-  else if (r) line.append(el('b', '', r.kind === 'need' ? 'asked' : r.kind === 'finish' ? 'finished' : r.stage), r.text);
+  else if (e) line.append(el('b', '', ENDINGS[e.kind]), ...step, e.text);
+  else if (r) line.append(el('b', '', r.kind === 'need' ? 'asked' : r.kind === 'finish' ? 'finished' : r.stage), ...step, r.text);
+  else if (p) line.append(...step, p.steps[p.current - 1]);
   else if (t.agent.open) line.append(el('b', '', 'starting'), t.agent.name + ', in ' + data.folders[t.project]);
   else return null;
   return line;
@@ -327,10 +348,11 @@ const detail = (t) => {
     Object.assign(folder, {ask, path});
     if (!same) folder.replaceChildren(...(ask ? [folderForm(t, ask)] : path ? [folderLine(t, path)] : []));
   }
-  const sign = JSON.stringify([t.agent, asks(t)]);
+  const sign = JSON.stringify([t.agent, t.state]);
   if (cards.dataset.sign !== sign) {
     cards.dataset.sign = sign;
-    cards.replaceChildren(...(asks(t) ? [askCard(t)] : []), ...(t.agent && t.agent.result ? [resultCard(t.agent.result)] : []));
+    cards.replaceChildren(...(asks(t) ? [askCard(t)] : []), ...(t.agent && t.agent.ending && t.state !== 'done' ? [endCard(t)] : []),
+      ...(t.agent && t.agent.plan ? [stepsCard(t)] : []), ...(t.agent && t.agent.result ? [resultCard(t.agent.result)] : []));
   }
   for (const n of t.notes.slice(notes.children.length)) { const p = el('div', 'note'), time = el('time'); time.dataset.at = n.created; p.append(time, linked(n.text)); notes.append(p); }
   return d;

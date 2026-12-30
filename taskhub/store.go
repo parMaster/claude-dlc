@@ -55,6 +55,19 @@ func migrations() [][]string {
              answers TEXT NOT NULL, recommended INTEGER NOT NULL, created REAL NOT NULL)`,
 			`CREATE INDEX reports_task ON reports(task)`,
 		},
+		{
+			// pid and born name the agent's process; pid is 0 when they are not known
+			`ALTER TABLE starts ADD COLUMN pid INTEGER NOT NULL DEFAULT 0`,
+			`ALTER TABLE starts ADD COLUMN born REAL NOT NULL DEFAULT 0`,
+			// steps is a JSON list; step counts from 1 and is 0 without a plan
+			`ALTER TABLE starts ADD COLUMN steps TEXT NOT NULL DEFAULT '[]'`,
+			`ALTER TABLE starts ADD COLUMN step INTEGER NOT NULL DEFAULT 0`,
+			// how the last turn ended without a report; marked says that this changed the state of the task
+			`ALTER TABLE starts ADD COLUMN ending TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE starts ADD COLUMN ending_text TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE starts ADD COLUMN ending_at REAL NOT NULL DEFAULT 0`,
+			`ALTER TABLE starts ADD COLUMN marked INTEGER NOT NULL DEFAULT 0`,
+		},
 	}
 }
 
@@ -74,11 +87,42 @@ const (
 	kindStage    = "stage"
 	kindNeed     = "need"
 	kindFinish   = "finish"
+	kindPlan     = "plan"
 	stageWaiting = "waiting"
 )
 
+// The states of a task that the hub sets by itself. The others are "waiting" and "done".
+const (
+	stateLeft  = "left"
+	stateNeeds = "needs"
+)
+
+// How a turn ended without a report. Only the first of them is no silence.
+const (
+	endBackground  = "background"
+	endSilent      = "silent"
+	endError       = "error"
+	endInterrupted = "interrupted"
+	endGone        = "gone"
+)
+
+// ending is what the hub noticed since the agent's last report.
+type ending struct {
+	Kind string  `json:"kind"`
+	Text string  `json:"text"`
+	At   float64 `json:"at"`
+}
+
+// plan is the steps of a task. The ones before the current one, which counts from 1, are done.
+type plan struct {
+	Steps   []string `json:"steps"`
+	Current int      `json:"current"`
+}
+
 // report is what an agent said about its task.
 type report struct {
+	// plan is set for a plan only, which is kept with the start and not among the reports
+	plan *plan
 	Kind string `json:"kind"`
 	// Stage is the name of the stage, for a stage only
 	Stage   string   `json:"stage"`
@@ -93,13 +137,13 @@ type report struct {
 func (r *report) state() string {
 	switch {
 	case r.Kind == kindNeed:
-		return "needs"
+		return stateNeeds
 	case r.Kind == kindFinish:
 		return "done"
 	case r.Stage == stageWaiting:
 		return stageWaiting
 	}
-	return "left"
+	return stateLeft
 }
 
 // agent is what the page shows of the newest session of a task.
@@ -107,6 +151,8 @@ type agent struct {
 	// Last is the last report, unless the session is newer
 	Last   *report `json:"last"`
 	Result *report `json:"result"`
+	Plan   *plan   `json:"plan"`
+	Ending *ending `json:"ending"`
 	Name   string  `json:"name"`
 	// Open says that there is a session to show, as far as the store knows
 	Open    bool `json:"open"`
@@ -280,7 +326,7 @@ func (s *store) addNote(ctx context.Context, key string, id int64, text string) 
 
 func (s *store) setState(ctx context.Context, id int64, state string) error {
 	switch state {
-	case "left", "needs", "waiting", "done":
+	case stateLeft, stateNeeds, stageWaiting, "done":
 	default:
 		return badRequestError("unknown state")
 	}
@@ -289,6 +335,11 @@ func (s *store) setState(ctx context.Context, id int64, state string) error {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, "UPDATE tasks SET state = ?, changed = ? WHERE id = ? AND state != ?", state, now(), id, state)
+		if err != nil {
+			return err
+		}
+		// what the user chose is not undone when the agent goes on
+		_, err = tx.ExecContext(ctx, "UPDATE starts SET marked = 0 WHERE task = ?", id)
 		return err
 	})
 }
@@ -385,12 +436,23 @@ func (s *store) snapshot(ctx context.Context) (*snapshot, error) {
 
 // addAgents gives each task its newest session, the last report and the last result.
 func addAgents(ctx context.Context, tx *sql.Tx, byID map[int64]*task) error {
-	const starts = "SELECT task, agent, created, ended IS NULL FROM starts WHERE session != '' ORDER BY id"
+	const starts = `SELECT task, agent, created, ended IS NULL, steps, step, ending, ending_text, ending_at
+		FROM starts WHERE session != '' ORDER BY id`
 	err := each(ctx, tx, starts, func(rows *sql.Rows) error {
 		var owner int64
-		a := &agent{}
-		if err := rows.Scan(&owner, &a.Name, &a.started, &a.Open); err != nil {
+		var steps string
+		a, p, e := &agent{}, &plan{}, &ending{}
+		if err := rows.Scan(&owner, &a.Name, &a.started, &a.Open, &steps, &p.Current, &e.Kind, &e.Text, &e.At); err != nil {
 			return err
+		}
+		if err := json.Unmarshal([]byte(steps), &p.Steps); err != nil {
+			return err
+		}
+		if p.Current > 0 {
+			a.Plan = p
+		}
+		if e.Kind != "" {
+			a.Ending = e
 		}
 		if t := byID[owner]; t != nil {
 			t.Agent = a
@@ -442,14 +504,17 @@ type work struct {
 	project, folder string
 	// session is the newest one that was opened for the task, by the start with that number; "" when there is none
 	session string
+	process process
 	start   int64
 }
 
 func (s *store) work(ctx context.Context, id int64) (work, error) {
 	var w work
-	err := s.db.QueryRowContext(ctx, `SELECT t.project, coalesce(p.folder, ''), coalesce(s.session, ''), coalesce(s.id, 0) FROM tasks t
+	err := s.db.QueryRowContext(ctx, `SELECT t.project, coalesce(p.folder, ''), coalesce(s.session, ''), coalesce(s.id, 0),
+		coalesce(s.pid, 0), coalesce(s.born, 0) FROM tasks t
 		LEFT JOIN projects p ON p.name = t.project LEFT JOIN starts s ON s.task = t.id AND s.session != ''
-		WHERE t.id = ? ORDER BY s.id DESC LIMIT 1`, id).Scan(&w.project, &w.folder, &w.session, &w.start)
+		WHERE t.id = ? ORDER BY s.id DESC LIMIT 1`, id).
+		Scan(&w.project, &w.folder, &w.session, &w.start, &w.process.pid, &w.process.born)
 	if errors.Is(err, sql.ErrNoRows) {
 		return w, badRequestError("no such task")
 	}
@@ -510,13 +575,14 @@ func markSession(ctx context.Context, tx *sql.Tx, start int64, there bool) error
 }
 
 // takeStart uses a start number up for the agent in that pane, and returns its task.
-func (s *store) takeStart(ctx context.Context, start int64, session, pane string) (*task, error) {
+func (s *store) takeStart(ctx context.Context, start int64, session, pane string, own process) (*task, error) {
 	t := &task{}
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		// a newer start of the same task has taken over
-		err := tx.QueryRowContext(ctx, `UPDATE starts SET used = ?, session = ?, pane = ? WHERE id = ? AND used IS NULL AND ended IS NULL
+		err := tx.QueryRowContext(ctx, `UPDATE starts SET used = ?, session = ?, pane = ?, pid = ?, born = ?
+			WHERE id = ? AND used IS NULL AND ended IS NULL
 			AND NOT EXISTS (SELECT 1 FROM starts newer WHERE newer.task = starts.task AND newer.id > starts.id) RETURNING task`,
-			now(), session, pane, start).Scan(&t.ID)
+			now(), session, pane, own.pid, own.born, start).Scan(&t.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return userError("This start was used already. Press Start on the task again.")
 		}
@@ -541,33 +607,197 @@ func (s *store) takeStart(ctx context.Context, start int64, session, pane string
 	return t, err
 }
 
+// running is a start whose agent runs, or ran.
+type running struct {
+	id, task int64
+	// newest is false when a later start has taken the task over
+	newest bool
+}
+
+const selectRunning = `SELECT id, task,
+	id = (SELECT max(id) FROM starts newer WHERE newer.task = starts.task AND newer.session != '') FROM starts `
+
+// inPane returns the start whose agent runs in that pane.
+func inPane(ctx context.Context, tx *sql.Tx, session, pane string) (running, error) {
+	var own running
+	err := tx.QueryRowContext(ctx, selectRunning+"WHERE session = ? AND pane = ? AND used IS NOT NULL ORDER BY id DESC LIMIT 1",
+		session, pane).Scan(&own.id, &own.task, &own.newest)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = errNoTask
+	}
+	return own, err
+}
+
 // addReport saves a report of the agent in that pane, and returns the number of its task.
 func (s *store) addReport(ctx context.Context, session, pane string, r *report) (int64, error) {
-	answers, err := json.Marshal(append([]string{}, r.Answers...))
-	if err != nil {
-		return 0, err
-	}
-	var id, start int64
-	err = s.write(ctx, func(tx *sql.Tx) error {
-		err := tx.QueryRowContext(ctx, `SELECT id, task FROM starts WHERE session = ? AND pane = ? AND used IS NOT NULL
-			ORDER BY id DESC LIMIT 1`, session, pane).Scan(&start, &id)
-		if errors.Is(err, sql.ErrNoRows) {
-			return errNoTask
-		}
-		if err != nil {
+	var own running
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		var err error
+		if own, err = inPane(ctx, tx, session, pane); err != nil {
 			return err
 		}
 		at := now()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO reports (task, start, kind, stage, text, answers, recommended, created)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, start, r.Kind, r.Stage, r.Text, string(answers), r.Recommended, at); err != nil {
+		if err := saveReport(ctx, tx, own, r, at); err != nil {
 			return err
 		}
 		// a session that was closed and brought back is there again
-		if err := markSession(ctx, tx, start, true); err != nil {
+		if err := markSession(ctx, tx, own.id, true); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE tasks SET state = ?, changed = ? WHERE id = ?", r.state(), at, id)
+		if err := clearEnding(ctx, tx, own.id); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE tasks SET state = ?, changed = ? WHERE id = ?", r.state(), at, own.task)
 		return err
 	})
-	return id, err
+	return own.task, err
+}
+
+// saveReport adds a report, or replaces the plan of the start. It refuses a finish while steps are open.
+func saveReport(ctx context.Context, tx *sql.Tx, own running, r *report, at float64) error {
+	if r.Kind == kindPlan {
+		steps, err := json.Marshal(r.plan.Steps)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE starts SET steps = ?, step = ? WHERE id = ?", string(steps), r.plan.Current, own.id)
+		return err
+	}
+	if r.Kind == kindFinish {
+		if err := needNoOpenSteps(ctx, tx, own.id); err != nil {
+			return err
+		}
+	}
+	answers, err := json.Marshal(append([]string{}, r.Answers...))
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO reports (task, start, kind, stage, text, answers, recommended, created)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, own.task, own.id, r.Kind, r.Stage, r.Text, string(answers), r.Recommended, at)
+	return err
+}
+
+func needNoOpenSteps(ctx context.Context, tx *sql.Tx, start int64) error {
+	var p plan
+	var steps string
+	if err := tx.QueryRowContext(ctx, "SELECT steps, step FROM starts WHERE id = ?", start).Scan(&steps, &p.Current); err != nil {
+		return err
+	}
+	if err := json.Unmarshal([]byte(steps), &p.Steps); err != nil {
+		return err
+	}
+	// a finish completes the current step
+	open := p.Steps[p.Current:]
+	if len(open) == 0 {
+		return nil
+	}
+	return userError("These steps are still open: " + strings.Join(open, "; ") +
+		". Do them, or send the plan again without them. " + reportForm(kindPlan))
+}
+
+// --- a turn that ended without a report
+
+func clearEnding(ctx context.Context, tx *sql.Tx, start int64) error {
+	_, err := tx.ExecContext(ctx, "UPDATE starts SET ending = '', ending_text = '', ending_at = 0, marked = 0 WHERE id = ?", start)
+	return err
+}
+
+// beginTurn forgets how the last turn of the agent in that pane ended.
+func (s *store) beginTurn(ctx context.Context, session, pane string) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		own, err := inPane(ctx, tx, session, pane)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE tasks SET state = 'left', changed = ? WHERE id = ? AND state = 'needs'
+			AND EXISTS (SELECT 1 FROM starts WHERE id = ? AND marked)`, now(), own.task, own.id)
+		if err != nil {
+			return err
+		}
+		return clearEnding(ctx, tx, own.id)
+	})
+}
+
+// endTurn notes how a turn of the agent in that pane ended.
+func (s *store) endTurn(ctx context.Context, session, pane, kind, text string) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		own, err := inPane(ctx, tx, session, pane)
+		if err != nil {
+			return err
+		}
+		return end(ctx, tx, own, kind, text)
+	})
+}
+
+// agentGone notes that the process of a start's agent is gone.
+func (s *store) agentGone(ctx context.Context, start int64) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		var own running
+		err := tx.QueryRowContext(ctx, selectRunning+"WHERE id = ?", start).Scan(&own.id, &own.task, &own.newest)
+		if err != nil {
+			return err
+		}
+		return end(ctx, tx, own, endGone, "")
+	})
+}
+
+// end notes an ending, unless the state of the task already says what comes next.
+func end(ctx context.Context, tx *sql.Tx, own running, kind, text string) error {
+	var state string
+	var marked bool
+	err := tx.QueryRowContext(ctx, "SELECT t.state, s.marked FROM starts s JOIN tasks t ON t.id = s.task WHERE s.id = ?", own.id).
+		Scan(&state, &marked)
+	if err != nil {
+		return err
+	}
+	var counts bool
+	switch state {
+	case stateLeft:
+		counts = own.newest
+	case stateNeeds:
+		// a question of the agent stays, an earlier mark is replaced
+		counts = own.newest && marked
+	case stageWaiting:
+		// a quiet end is what the agent announced with this stage
+		counts = own.newest && kind != endSilent && kind != endBackground
+	}
+	if !counts && kind != endGone {
+		return nil
+	}
+	at, next := now(), stateNeeds
+	if kind == endBackground {
+		next = stateLeft
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE starts SET ending = ?, ending_text = ?, ending_at = ?, marked = ? WHERE id = ?",
+		kind, text, at, counts && next == stateNeeds, own.id)
+	if err != nil || !counts {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE tasks SET state = ?, changed = ? WHERE id = ?", next, at, own.task)
+	return err
+}
+
+// watched is an agent whose process the server looks for.
+type watched struct {
+	session string
+	process process
+	start   int64
+}
+
+// watched returns the agents that were there at the last look.
+func (s *store) watched(ctx context.Context) ([]watched, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT id, session, pid, born FROM starts WHERE pid > 0 AND ending != ?", endGone)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var all []watched
+	for rows.Next() {
+		var w watched
+		if err := rows.Scan(&w.start, &w.session, &w.process.pid, &w.process.born); err != nil {
+			return nil, err
+		}
+		all = append(all, w)
+	}
+	return all, rows.Err()
 }

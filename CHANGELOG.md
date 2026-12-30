@@ -4,6 +4,28 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## taskhub 0.3.0 - 2026-12-30
+
+Update the agterm plugin to 4.5.0 together with this. Without it, `taskhub plan` asks for permission, and only a closed
+session is noticed.
+
+- New command for the agent: `taskhub plan <number>` reports the steps of a task. The row shows "step 2 of 3", and the
+  opened task lists the steps. `taskhub finish` is refused while steps after the current one are open.
+- A row turns orange when its agent ends a turn without a report, stops on an error, is interrupted, or is gone. It says
+  why, and the opened task shows the agent's last message. The next prompt or report clears it.
+- A command that still runs in the background after the turn doesn't count as silence. The row names it.
+- A task whose agent is gone can be started again, even while agterm still holds the old session open.
+- The store moves up to version 3 at the first start. An older `taskhub` can't open it after that. Agents that 0.2.0
+  started can still report, but their silence is not noticed.
+
+## agterm 4.5.0 - 2026-12-30
+
+Update `taskhub` to 0.3.0 together with this: `go install github.com/parMaster/claude-dlc/taskhub@latest`.
+
+- New hook `taskhub-turn`: tells the task list when a turn of a task's agent begins or ends. It does nothing in other
+  sessions.
+- The approve hook also approves `taskhub plan <number>` with its steps in one quoted heredoc.
+
 ## taskhub 0.2.0 - 2026-12-30
 
 Update the agterm plugin to 4.4.0 together with this. Without it, the commands that agents report with ask for

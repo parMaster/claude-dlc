@@ -1098,6 +1098,10 @@ REPORT" \
   "taskhub stage anything <<'REPORT'
 taskhub checks the name
 REPORT" \
+  "taskhub plan 2 <<'REPORT'
+Find the callers
+Change them
+REPORT" \
   "taskhub need <<'REPORT'
 Should old clients keep the old body?
 * Keep it
@@ -1114,6 +1118,20 @@ done
 
 for cmd in \
   "taskhub agent 5" \
+  "taskhub turn" \
+  "taskhub turn <<'REPORT'
+x
+REPORT" \
+  "taskhub plan 2" \
+  "taskhub plan <<'REPORT'
+x
+REPORT" \
+  "taskhub plan 2 3 <<'REPORT'
+x
+REPORT" \
+  "taskhub plan two <<'REPORT'
+x
+REPORT" \
   "taskhub agent <<'REPORT'
 5
 REPORT" \
@@ -1169,6 +1187,30 @@ x
 REPORT"; do
   assert_eq "no decision: $cmd" "" "$(approve "$cmd")"
 done
+
+# --- taskhub-turn.sh: silent and harmless, and only in the session of a task's agent
+
+TURN_DIR=$(mktemp -d)
+cat > "$TURN_DIR/taskhub" <<EOF
+#!/bin/sh
+echo "\$* \$(cat)" >> "$TURN_DIR/calls"
+echo noise
+echo noise >&2
+exit 2
+EOF
+chmod +x "$TURN_DIR/taskhub"
+# prints what the hook printed and its exit code; the arguments are its environment
+turn() { printf '{"x":1}' | env -u TASKHUB_START -u CLAUDE_CODE_ENTRYPOINT "$@" bash "$REPO_ROOT/plugins/agterm/scripts/taskhub-turn.sh" 2>&1; echo "exit $?"; }
+
+assert_eq "turn: a session without a task" "exit 0" "$(turn PATH="$TURN_DIR:$PATH" CLAUDE_CODE_ENTRYPOINT=cli)"
+assert_eq "turn: a headless run in the agent's session" "exit 0" \
+  "$(turn PATH="$TURN_DIR:$PATH" CLAUDE_CODE_ENTRYPOINT=sdk-cli TASKHUB_START=1)"
+assert_eq "turn: taskhub was not called" "" "$(cat "$TURN_DIR/calls" 2>/dev/null)"
+assert_eq "turn: a failing taskhub stays quiet and doesn't block the stop" "exit 0" \
+  "$(turn PATH="$TURN_DIR:$PATH" CLAUDE_CODE_ENTRYPOINT=cli TASKHUB_START=1)"
+assert_eq "turn: taskhub got the event" 'turn {"x":1}' "$(cat "$TURN_DIR/calls")"
+assert_eq "turn: no taskhub" "exit 0" "$(turn PATH=/usr/bin:/bin CLAUDE_CODE_ENTRYPOINT=cli TASKHUB_START=1)"
+rm -r "$TURN_DIR"
 
 MAILBOX="$AGTERM_PLUGIN_ROOT/scripts/mailbox-chat.py"
 SAY="python3 \"\${CLAUDE_PLUGIN_ROOT}/scripts/mailbox-chat.py\" say --stdin"

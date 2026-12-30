@@ -123,6 +123,29 @@ func (b *agentBox) begin() {
 	}
 	b.Setenv("AGTERM_SESSION_ID", fmt.Sprint(newest["id"]))
 	b.Setenv("AGTERM_PANE_ID", pane)
+	// the fake claude has ended already, so this test stands in for it
+	b.agentIs(os.Getpid())
+}
+
+// agentIs makes a process the agent of the newest start, as if nobody had looked for it yet.
+func (b *agentBox) agentIs(pid int) {
+	b.Helper()
+	found, err := births(b.Context(), pid)
+	b.ok(err)
+	if found[pid] == 0 {
+		b.Fatal("no process", pid)
+	}
+	b.sql(fmt.Sprintf(`UPDATE starts SET pid = %d, born = %f, ending = '', marked = 0, ended = NULL
+		WHERE id = (SELECT max(id) FROM starts)`, pid, found[pid]))
+	b.sql("UPDATE tasks SET state = 'left' WHERE id = 1")
+}
+
+// event sends what a hook of the agent says.
+func (b *agentBox) event(text string) {
+	b.Helper()
+	if code, out, err := b.report(text, "turn"); code != 0 || out != "" || err != "" {
+		b.Fatalf("%s: %d %q %q", text, code, out, err)
+	}
 }
 
 func (b *agentBox) report(text string, args ...string) (code int, stdout, stderr string) {
@@ -165,7 +188,7 @@ func TestStartRunsClaudeOnTheTask(t *testing.T) {
 	equal(t, "the umask", got.Umask, 0o027)
 	equal(t, "arguments", len(got.Args), 2)
 	for _, part := range []string{"task #2", nasty, "first note", "taskhub stage implementing <<'REPORT'", "taskhub need <<'REPORT'",
-		"taskhub finish <<'REPORT'"} {
+		"taskhub plan 2 <<'REPORT'", "taskhub finish <<'REPORT'"} {
 		if !strings.Contains(got.Args[1], part) {
 			t.Errorf("the prompt lacks %q:\n%s", part, got.Args[1])
 		}
@@ -304,7 +327,7 @@ func TestAStartUnderWayKeepsItsClaim(t *testing.T) {
 	// one that never got anywhere doesn't block the task forever
 	b.sql("UPDATE starts SET created = created - 60")
 	b.post(b.info, "/api/start", object{"task": 1})
-	if _, err := st.takeStart(t.Context(), old, "late", pane); err == nil {
+	if _, err := st.takeStart(t.Context(), old, "late", pane, process{}); err == nil {
 		t.Error("a start ran after a newer one had taken over")
 	}
 }
@@ -326,7 +349,7 @@ func TestAnAgentThatRunsWinsOverALateFailure(t *testing.T) {
 	st := b.store(migrations())
 	start, err := st.claimStart(t.Context(), 1, claude)
 	b.ok(err)
-	_, err = st.takeStart(t.Context(), start, "s9", pane)
+	_, err = st.takeStart(t.Context(), start, "s9", pane, process{})
 	b.ok(err)
 	dropped, err := st.dropStart(t.Context(), start)
 	b.ok(err)
@@ -427,6 +450,8 @@ func TestAWrongReportShowsTheRightForm(t *testing.T) {
 		{"x", []string{"stage"}}, {"x", []string{"stage", "coding"}}, {"x", []string{"stage", "planning", "x"}},
 		{" \n", []string{"stage", "planning"}}, {"", []string{"need"}}, {"", []string{"finish"}}, {"x", []string{"need", "Which?"}},
 		{"x", []string{"finish", "all done"}}, {"- a\n- b", []string{"need"}}, {"Which?\n* a\n* b", []string{"need"}},
+		{"a", []string{"plan"}}, {"a", []string{"plan", "two"}}, {"a", []string{"plan", "1", "2"}}, {"", []string{"plan", "1"}},
+		{"a\nb", []string{"plan", "0"}}, {"a\nb", []string{"plan", "3"}}, {strings.Repeat("a\n", maxSteps+1), []string{"plan", "1"}},
 		{"\xff", []string{"finish"}}, {strings.Repeat("x", maxReport+1), []string{"finish"}},
 	} {
 		code, out, err := b.report(c.text, c.args...)
@@ -469,6 +494,207 @@ func TestAReportFindsItsTaskByPaneOnly(t *testing.T) {
 	}
 	if _, err := os.Stat(b.db); err == nil {
 		t.Error("a report created a store")
+	}
+}
+
+func TestAPlanShowsTheStepsAndHoldsBackTheFinish(t *testing.T) {
+	b := newAgent(t)
+	b.begin()
+	b.mustReport("Reading", "stage", "analyzing")
+	b.mustReport("- it's the first\n\n2. $(second)\n* third\n", "plan", "2")
+	got := b.task()
+	equal(t, "plan", got.Agent.Plan, &plan{Steps: []string{"it's the first", "$(second)", "third"}, Current: 2})
+	equal(t, "the stage stays", got.Agent.Last.Text, "Reading")
+
+	code, _, err := b.report("Done.", "finish")
+	if code != 1 || !strings.Contains(err, "still open: third.") || strings.Contains(err, "second") || strings.Count(err, "\n") != 1 {
+		t.Errorf("got %d %q", code, err)
+	}
+	equal(t, "state after the refusal", b.task().State, "left")
+	// the finish completes the last step
+	b.mustReport("first\nsecond\nthird", "plan", "3")
+	b.mustReport("Done.", "finish")
+	equal(t, "state", b.task().State, "done")
+
+	// a new agent doesn't know the old plan
+	b.mustReport("first\nsecond", "plan", "1")
+	b.windows(window("w1", plain("s1")))
+	b.begin()
+	if got := b.task().Agent.Plan; got != nil {
+		t.Errorf("the new start has a plan: %v", got)
+	}
+	b.mustReport("Done.", "finish")
+}
+
+const (
+	stop       = `{"hook_event_name": "Stop", "last_assistant_message": "I changed it.", "background_tasks": [], "session_crons": []}`
+	stopBusy   = `{"hook_event_name": "Stop", "background_tasks": [{"type": "shell", "status": "running", "description": "Run tests"}]}`
+	stopWakeup = `{"hook_event_name": "Stop", "session_crons": [{"id": "1", "schedule": "* * * * *"}]}`
+	failure    = `{"hook_event_name": "StopFailure", "error": "rate_limit"}`
+	interrupt  = `{"hook_event_name": "Interrupt", "source": "user", "reason": "stop"}`
+	prompted   = `{"hook_event_name": "UserPromptSubmit", "prompt": "go on"}`
+	subagent   = `{"hook_event_name": "Stop", "agent_id": "a1", "last_assistant_message": "x"}`
+)
+
+func TestASilentEndOfATurnNeedsTheUser(t *testing.T) {
+	b := newAgent(t)
+	b.begin()
+	reports := map[string][]string{"left": {"stage", "planning"}, "waiting": {"stage", "waiting"}, "needs": {"need"}, "done": {"finish"}}
+	// the state after each event, and what the row shows when the event counts
+	for _, c := range []struct {
+		event, from, state, kind, text string
+	}{
+		{stop, "left", "needs", endSilent, "I changed it."}, {stop, "waiting", "waiting", "", ""},
+		{stopBusy, "left", "left", endBackground, "Run tests"}, {stopBusy, "waiting", "waiting", "", ""},
+		{stopWakeup, "left", "left", endBackground, "a scheduled wake-up"},
+		{failure, "left", "needs", endError, "rate_limit"}, {failure, "waiting", "needs", endError, "rate_limit"},
+		{interrupt, "left", "needs", endInterrupted, ""}, {interrupt, "waiting", "needs", endInterrupted, ""},
+		{subagent, "left", "left", "", ""},
+		{stop, "needs", "needs", "", ""}, {stopBusy, "needs", "needs", "", ""}, {failure, "needs", "needs", "", ""},
+		{interrupt, "needs", "needs", "", ""}, {stop, "done", "done", "", ""}, {stopBusy, "done", "done", "", ""},
+		{failure, "done", "done", "", ""}, {interrupt, "done", "done", "", ""},
+	} {
+		what := c.from + " " + c.event
+		b.mustReport("x", reports[c.from]...)
+		b.event(c.event)
+		got, e := b.task(), ending{}
+		if got.Agent.Ending != nil {
+			e = *got.Agent.Ending
+		}
+		equal(t, what, []string{got.State, e.Kind, e.Text}, []string{c.state, c.kind, c.text})
+		equal(t, "the report after "+what, got.Agent.Last.Text, "x")
+
+		// the next prompt takes back only what the event did
+		b.event(prompted)
+		got = b.task()
+		if c.kind != "" {
+			c.state = "left"
+		}
+		if got.State != c.state || got.Agent.Ending != nil {
+			t.Errorf("a prompt after %s: %s", what, toJSON(t, got))
+		}
+	}
+}
+
+func TestAMarkIsReplacedAndCleared(t *testing.T) {
+	b := newAgent(t)
+	b.begin()
+	// a command ends in the background, and then the agent stops
+	b.event(stopBusy)
+	b.event(stop)
+	equal(t, "ending", b.task().Agent.Ending.Kind, endSilent)
+	// an agent that was woken without a prompt goes on
+	b.event(stopBusy)
+	equal(t, "state", b.task().State, "left")
+	b.event(stop)
+	b.mustReport("Going on", "stage", "implementing")
+	if got := b.task(); got.State != "left" || got.Agent.Ending != nil {
+		t.Errorf("after a report: %s", toJSON(t, got))
+	}
+	// what the user set by hand stays
+	for _, state := range []string{"waiting", "needs"} {
+		b.post(b.info, "/api/state", object{"task": 1, "state": "left"})
+		b.event(stop)
+		if state == "needs" {
+			b.post(b.info, "/api/state", object{"task": 1, "state": "left"})
+		}
+		b.post(b.info, "/api/state", object{"task": 1, "state": state})
+		b.event(prompted)
+		equal(t, "state", b.task().State, state)
+	}
+	long := strings.Repeat("ü", maxLastWords+1)
+	b.post(b.info, "/api/state", object{"task": 1, "state": "left"})
+	b.event(toJSON(t, object{"hook_event_name": "Stop", "last_assistant_message": long}))
+	equal(t, "last words", b.task().Agent.Ending.Text, strings.Repeat("ü", maxLastWords)+"…")
+}
+
+// child starts a process that can stand in for the agent; the returned function ends it.
+func (b *agentBox) child() (pid int, kill func()) {
+	b.Helper()
+	child := exec.CommandContext(b.Context(), "/bin/sleep", "60")
+	b.ok(child.Start())
+	var once sync.Once
+	kill = func() {
+		once.Do(func() {
+			b.ok(child.Process.Kill())
+			_ = child.Wait() //nolint:errcheck // it was killed
+		})
+	}
+	b.Cleanup(kill)
+	return child.Process.Pid, kill
+}
+
+func TestAKilledAgentNeedsTheUser(t *testing.T) {
+	b := newAgent(t)
+	b.begin()
+	pid, kill := b.child()
+	b.agentIs(pid)
+	kill()
+	b.wait("the mark", func() bool { return b.task().State == "needs" })
+	equal(t, "ending", b.task().Agent.Ending.Kind, endGone)
+
+	// agterm still holds the old session open, and the task can be started again
+	b.post(b.info, "/api/start", object{"task": 1})
+	equal(t, "sessions", len(b.opened()), 2)
+	if out, err := b.launch(b.opened()[1]); err != nil {
+		t.Fatal(out, err)
+	}
+	b.agentIs(os.Getpid())
+	equal(t, "state", b.task().State, "left")
+	// a live agent gets no second session
+	b.post(b.info, "/api/start", object{"task": 1})
+	equal(t, "sessions", len(b.opened()), 2)
+}
+
+func TestAnAgentIsGoneOnlyWhenThatIsSure(t *testing.T) {
+	b := newAgent(t)
+	b.begin()
+	s := &server{store: b.store(migrations())}
+	pid, kill := b.child()
+	b.agentIs(pid)
+	b.ok(s.lookForAgents(t.Context()))
+	equal(t, "a live agent", b.task().State, "left")
+
+	// this ps stands in for one that fails, also for the server
+	broken := filepath.Join(b.dir, "bin", "ps")
+	b.script(broken, "echo broken >&2\nexit 1\n")
+	kill()
+	if s.lookForAgents(t.Context()) == nil {
+		t.Error("the failure of ps was not noticed")
+	}
+	equal(t, "with a broken ps", b.task().State, "left")
+
+	// a server that starts later finds out, and the button follows agterm
+	b.post(b.info, "/api/stop", nil)
+	b.wantFree(b.hub.lockWait)
+	b.windows(window("w1", plain("s1")))
+	b.ok(os.Remove(broken))
+	b.info, _ = b.start()
+	b.wait("the mark", func() bool { got := b.task(); return got.State == "needs" && !got.Agent.Open })
+}
+
+func TestAReusedProcessNumberIsNoAgent(t *testing.T) {
+	b := newAgent(t)
+	b.begin()
+	b.mustReport("Which?", "need")
+	b.sql("UPDATE starts SET born = born - 60")
+	b.wait("the end", func() bool { return b.task().Agent.Ending != nil })
+	got := b.task()
+	equal(t, "state, question and ending", []string{got.State, got.Agent.Last.Text, got.Agent.Ending.Kind},
+		[]string{"needs", "Which?", endGone})
+}
+
+func TestTheBirthDoesNotDependOnTheTimeZone(t *testing.T) {
+	b := newSandbox(t)
+	var found []process
+	for _, zone := range []string{"UTC", "Asia/Tokyo"} {
+		t.Setenv("TZ", zone)
+		own, err := ownProcess(t.Context())
+		b.ok(err)
+		found = append(found, own)
+	}
+	if !found[0].among(map[int]float64{found[1].pid: found[1].born}) || now()-found[0].born > 3600 {
+		t.Errorf("got %v", found)
 	}
 }
 

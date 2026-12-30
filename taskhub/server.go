@@ -470,6 +470,11 @@ func (h *hub) serve(ctx context.Context) error {
 	if err := writeJSON(serverFile, s.info); err != nil {
 		return err
 	}
+	watching, cancel := context.WithCancel(ctx)
+	var watch sync.WaitGroup
+	watch.Go(func() { s.watch(watching) })
+	defer watch.Wait()
+	defer cancel()
 	return s.serve()
 }
 
