@@ -159,7 +159,7 @@ Helpers for [agterm](https://github.com/umputun/agterm): review a plan, a docume
 | [`handoff`](plugins/agterm/skills/handoff/SKILL.md) | Sends a plan from `docs/plans/` to a fresh agterm session on Claude or Codex. Explicit-only: `/agterm:handoff [plan-file]`. |
 | [`spawn-session`](plugins/agterm/skills/spawn-session/SKILL.md) | Sends an arbitrary task to a fresh agterm session on Claude or Codex. Also triggers from natural language ("spawn a new session for this"). |
 | [`sidebar-panel`](plugins/agterm/skills/sidebar-panel/SKILL.md) | Docks a panel at the bottom of the sidebar in every open window: an inbox of pushed branches with their CI state, above the usage limits. See [Sidebar panel](#sidebar-panel). Explicit-only: `/agterm:sidebar-panel`, so its description costs no context. |
-| [`tasks`](plugins/agterm/skills/tasks/SKILL.md) | Sets up and opens a list of all your tasks in a sidebar row of its own, with a shortcut. A button on a task starts Claude on it. See [Tasks](#tasks). Explicit-only: `/agterm:tasks`. |
+| [`tasks`](plugins/agterm/skills/tasks/SKILL.md) | Sets up and opens a list of all your tasks in a sidebar row of its own, with a shortcut. A button on a task starts Claude on it, and you answer its questions right there. See [Tasks](#tasks). Explicit-only: `/agterm:tasks`. |
 | [`add-task`](plugins/agterm/skills/add-task/SKILL.md) | Puts a task on that list without starting it. Triggers on "put this on my list", "add a task for this" and similar. |
 | [`mailbox-chat`](plugins/agterm/skills/mailbox-chat/SKILL.md) | A live back-and-forth with the agent in the other pane of the split, usually Codex, through agterm's pane mailboxes. Triggers on "ask codex …", "discuss this with codex", "get a second opinion from codex", "chat with claude" and similar. With no Codex beside it, Claude opens the split and starts one. `/planning:review-plan` uses it to have Codex review a plan. See [Mailbox chat](#mailbox-chat) for the one-time setup. |
 
@@ -284,13 +284,24 @@ web 2
 - **A folder without a project gets one,** named after the root of its repo. If another folder has that name already, the parent folder's name goes in front, like `work-api`. A name you chose with `@name` stays when its first start asks for the folder.
 - **"general" holds the tasks without a project,** and never has a folder. Such a task moves to the project of the folder you give it.
 - **The row shows what Claude last reported,** and how long ago. It turns orange when Claude asks something. The opened task shows the question with its answers.
-- **Open shows the session.** You answer there. When the session is closed, the button turns back into Start.
+- **Answer on the task.** A click on an offered answer sends it at once. Or write your own text under "Write to Claude" and press Cmd-Enter. That field is there whenever Claude can be reached, also while it works and when it is finished.
+- **Claude gets the text within seconds when it waits for you,** and after its current tool calls when it works. It counts as your own words, but permission prompts still appear in the session.
+- **An answer to an old question never lands on a new one.** The text comes back with the reason when Claude has asked something new, went on without the answer, is gone, or its conversation was cleared. You can then send it again, keep it as a note, or drop it.
+- **After Esc,** only a text you write later wakes Claude. An older one waits for the next turn.
+- **Open shows the session.** You can answer there too, and you have to when Claude shows a dialog. When the session is closed, the button turns back into Start.
 - **When Claude is finished,** the task moves to "done" and keeps the result.
 - **The opened task lists the steps,** if Claude reported some, and marks the ones that are done.
-- **Silence turns the row orange too.** The row says why: Claude ended its turn without a report, hit an error or a usage limit, was interrupted with Esc, or is gone because its session closed. The opened task shows Claude's last message. Your next prompt in the session clears it, and so does the next report.
+- **Silence turns the row orange too.** The row says why: Claude ended its turn without a report, hit an error or a usage limit, was interrupted with Esc, lost the task because its conversation was cleared, or is gone because its session closed. The opened task shows Claude's last message. Your next prompt in the session clears it, and so does the next report.
 - **Work in the background is not silence.** While a command still runs after the turn, the row names that command.
 
-Claude reports with four commands, which work only in a session that the list started:
+Your texts stay in the store of the list. The plugin's hooks fetch them with `taskhub deliver`, and the pane's [mailbox](#mailbox-chat) only carries a ring that wakes Claude:
+
+```
+page ──▶ store ◀── taskhub deliver ◀── hook, when Claude waits or after its tool calls
+  └────▶ ring ──▶ pane mailbox ──▶ wakes a Claude that waits
+```
+
+Claude reports with these commands, which work only in a session that the list started:
 
 | Command | State of the task |
 |---|---|

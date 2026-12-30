@@ -93,7 +93,7 @@ class StateTest(unittest.TestCase):
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
-        for name in ("AGTERM_SOCKET", "AGTERM_WINDOW_ID"):
+        for name in ("AGTERM_SOCKET", "AGTERM_WINDOW_ID", "TASKHUB_START"):
             os.environ.pop(name, None)
 
     def use(self, fake):
@@ -571,6 +571,115 @@ class WaiterTest(StateTest):
                 mock.patch.object(mc, "Waiter") as waiter:
             self.assertEqual(mc.claude_hook(), 0)
         waiter.assert_not_called()
+
+
+class HubWaiterTest(StateTest):
+    """the waiter in a session that the task list started."""
+
+    def setUp(self):
+        super().setUp()
+        os.environ["TASKHUB_START"] = "4"
+        self.texts = {"idle": "", "stopped": ""}
+        self.asked = []
+        self.box = FakeRun(mailboxes={f"{SID}:{LEFT}": []})
+        self.use(self.run_command)
+        self.clock = 0.0
+        self.on_sleep = lambda: None
+        for name, fake in (("sleep", self.sleep), ("monotonic", lambda: self.clock)):
+            p = mock.patch.object(mc.time, name, fake)
+            p.start()
+            self.addCleanup(p.stop)
+        self.w = mc.Waiter(SID, LEFT)
+
+    def sleep(self, seconds):
+        self.clock += seconds
+        self.assertLess(self.clock, 1000, "the waiter never came to an end")
+        self.on_sleep()
+
+    def run_command(self, args, timeout=30, stdin=None):
+        if args[0] == "taskhub":
+            self.asked.append(args[2])
+            text, self.texts[args[2]] = self.texts[args[2]], ""
+            return done(out=text)
+        if args[1:3] == ["msg", "read"] and not self.mail():
+            self.sleep(int(args[args.index("--timeout") + 1]))
+            return done(124)
+        return self.box(args, timeout, stdin)
+
+    def mail(self):
+        return self.box.mailboxes[f"{SID}:{LEFT}"]
+
+    def arrive(self, *bodies):
+        self.mail().extend({"id": f"M{len(self.mail()) + i}", "body": body} for i, body in enumerate(bodies))
+
+    def wake(self, event="Stop"):
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            self.assertEqual(self.w.run(event, ""), mc.WAKE)
+        self.assertTrue(self.w.busy())
+        return err.getvalue()
+
+    def test_a_ring_brings_the_text_and_is_not_shown(self):
+        self.texts["idle"] = "the text"
+        self.arrive(mc.RING + " update the plugin")
+        self.assertEqual(self.wake(), "the text\n")
+        self.assertEqual(self.mail(), [])
+
+    def test_a_text_without_a_ring_comes_after_a_wait_round(self):
+        def later():
+            if self.clock > 100:
+                self.texts["idle"] = "the text"
+
+        self.on_sleep = later
+        self.assertEqual(self.wake(), "the text\n")
+        self.assertLessEqual(self.clock, 100 + 2 * mc.WAIT_ROUND_SECONDS)
+
+    def test_chat_mail_still_arrives(self):
+        chat = mc.compose("hello")
+        self.arrive(chat)
+        self.assertEqual(self.wake(), chat + "\n")
+        self.assertEqual(self.mail(), [])
+
+    def test_a_turn_runs_with_a_waiter_that_delivers_soon_after_its_end(self):
+        self.texts["idle"] = "the text"
+
+        def end_turn():
+            if self.clock >= 60:
+                mc.remove(self.w.busy_path)
+
+        self.on_sleep = end_turn
+        self.assertEqual(self.wake("UserPromptSubmit"), "the text\n")
+        self.assertLessEqual(self.clock, 62)
+        self.assertEqual(self.asked[-1], "idle")
+        self.assertNotIn("idle", self.asked[:-1])
+        self.assertLessEqual(len(self.asked), 15)
+
+    def test_a_stopped_agent_is_woken_by_the_users_text_only(self):
+        self.arrive(mc.compose("hello"))
+
+        def later():
+            if self.clock > 60 and not self.texts["stopped"]:
+                self.texts["stopped"] = "go on"
+                self.arrive(mc.RING)
+
+        self.on_sleep = later
+        self.assertEqual(self.wake("UserPromptSubmit"), "go on\n")
+        self.assertEqual([m["body"] for m in self.mail()], [mc.compose("hello")])
+
+    def test_a_missing_or_older_taskhub_disturbs_nothing(self):
+        def missing(args, timeout=30, stdin=None):
+            raise FileNotFoundError(args[0])
+
+        for answer in (missing, lambda *args, **kwargs: done(2, out="noise", err="no command")):
+            with self.subTest(answer=answer), mock.patch.object(mc, "run", answer):
+                self.assertEqual(self.w.from_hub("idle"), "")
+
+    def test_nothing_is_taken_for_a_claude_that_is_gone(self):
+        self.texts["idle"] = "the text"
+        parents = iter([self.w.parent])
+        with mock.patch.object(mc.os, "getppid", side_effect=lambda: next(parents, self.w.parent + 1)):
+            self.assertEqual(self.w.serve(), 0)
+        self.assertEqual(self.asked, [])
 
 
 class CodexHookTest(StateTest):

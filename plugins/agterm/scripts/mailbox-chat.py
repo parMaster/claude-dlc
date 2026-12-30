@@ -31,6 +31,8 @@ LABEL = "[peer chat]"
 REPLY_LINE = "If you answer, use mailbox-chat.py say; do not reply only to acknowledge."
 WAIT_ROUND_SECONDS = 30
 WAKE = 2
+# the first words of a message that only says that the user wrote a text in the task list
+RING = "[task list ring]"
 CODEX_START_SECONDS = 60
 CODEX_START_POLL_SECONDS = 1.0
 # codex global options that take a value, skipped to find its subcommand
@@ -209,12 +211,18 @@ class Waiter:
     included. Mail is taken only between turns: UserPromptSubmit sets the busy mark, Stop and a
     non-compact SessionStart clear it. Esc fires no Stop, so mail after an interrupted turn waits for
     the next turn's end.
+
+    In a session of the task list it also delivers what the user wrote there. `taskhub deliver` holds
+    those texts and decides which may go out; the mailbox only carries a ring, and a lost one costs
+    no more than a wait round.
     """
 
     BUSY_POLL_SECONDS = 1.0
     READ_ATTEMPTS = 3
     RETRY_SECONDS = 1.0
     LOCK_POLL_SECONDS = 1.0
+    # how often a rung task list is asked again while the agent is busy
+    HUB_POLL_SECONDS = 5.0
     # a waiter whose Claude Code exited notices after its current read round, then frees the lock
     TAKEOVER_SECONDS = WAIT_ROUND_SECONDS + 15
 
@@ -227,6 +235,7 @@ class Waiter:
         self.claude_path = state_path(f"claude-{pane}.json")
         self.waiter_path = state_path(f"claude-{pane}.waiter")
         self.log_path = state_path(f"claude-{pane}.log")
+        self.hub = bool(os.environ.get("TASKHUB_START"))
 
     def listening(self) -> bool:
         """whether the Claude Code that last ran this pane's hook is alive, waiter running or not."""
@@ -244,7 +253,9 @@ class Waiter:
             write_json(self.claude_path, {"pid": self.parent})
             if event == "UserPromptSubmit":
                 self.mark_busy()
-                return 0
+                # a turn that ends with Esc fires no hook that could wake Claude later, and the waiter that
+                # started this turn is gone; so in a task's session one runs during the turn too
+                return self.serve() if self.hub else 0
             # auto-compaction fires SessionStart in the middle of a turn
             if not (event == "SessionStart" and source == "compact"):
                 remove(self.busy_path)
@@ -266,7 +277,7 @@ class Waiter:
                 return 0
             write_json(self.waiter_path, {"pid": os.getpid(), "parent": self.parent})
             try:
-                return self.loop()
+                return self.hub_loop() if self.hub else self.loop()
             finally:
                 remove(self.waiter_path)
 
@@ -297,22 +308,68 @@ class Waiter:
             sys.stderr.write("\n\n".join(render(m) for m in messages) + "\n")
             sys.stderr.flush()
             agtermctl("msg", "ack", "--as", self.identity(), *[m["id"] for m in messages])
-            # the turn this starts is Stop-hook feedback, which fires no UserPromptSubmit
+            # the UserPromptSubmit of the turn this starts comes a moment later
             self.mark_busy()
             return WAKE
         return 0
 
+    def hub_loop(self) -> int:
+        rung, asked = True, float("-inf")  # an earlier waiter may have taken the ring and left texts behind
+        while os.getppid() == self.parent:
+            if rung and self.busy() and time.monotonic() - asked < self.HUB_POLL_SECONDS:
+                time.sleep(self.BUSY_POLL_SECONDS)
+                continue
+            messages = self.peek(1 if rung else WAIT_ROUND_SECONDS)
+            rings = [m["id"] for m in messages if str(m.get("body", "")).startswith(RING)]
+            mail = [m for m in messages if m["id"] not in rings]
+            if rings:
+                # the text is in the store, so a ring has done its work as soon as it is heard
+                agtermctl("msg", "ack", "--as", self.identity(), *rings)
+                rung, asked = True, float("-inf")
+            # the wait can outlive the Claude Code that started it; what is taken then reaches nobody
+            if os.getppid() != self.parent:
+                continue
+            busy = self.busy()
+            text = ""
+            if not busy or time.monotonic() - asked >= self.HUB_POLL_SECONDS:
+                text = self.from_hub("stopped" if busy else "idle")
+                asked = time.monotonic()
+            if not busy:
+                rung = False
+            if busy:
+                # a stopped agent is woken by the user's text only
+                mail = []
+            if text or mail:
+                sys.stderr.write("\n\n".join([text] * bool(text) + [render(m) for m in mail]) + "\n")
+                sys.stderr.flush()
+                if mail:
+                    agtermctl("msg", "ack", "--as", self.identity(), *[m["id"] for m in mail])
+                self.mark_busy()
+                return WAKE
+            if busy and messages:
+                time.sleep(self.BUSY_POLL_SECONDS)
+        return 0
+
+    @staticmethod
+    def from_hub(how: str) -> str:
+        """the texts from the task list that may go to this agent now; they count as delivered from here on."""
+        try:
+            res = run(["taskhub", "deliver", how])
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        return res.stdout.strip() if res.returncode == 0 else ""
+
     def identity(self) -> str:
         return f"{self.sid}:{self.pane}"
 
-    def peek(self) -> list[dict[str, Any]]:
-        args = ctl_args("msg", "read", "--wait", "--timeout", str(WAIT_ROUND_SECONDS), "--json", "--as",
+    def peek(self, seconds: int = WAIT_ROUND_SECONDS) -> list[dict[str, Any]]:
+        args = ctl_args("msg", "read", "--wait", "--timeout", str(seconds), "--json", "--as",
                         self.identity())
         res = None
         for attempt in range(self.READ_ATTEMPTS):
             if attempt:
                 time.sleep(self.RETRY_SECONDS)
-            res = run(args, timeout=WAIT_ROUND_SECONDS + 15)
+            res = run(args, timeout=seconds + 15)
             if res.returncode == 124:
                 return []
             if res.returncode == 0:

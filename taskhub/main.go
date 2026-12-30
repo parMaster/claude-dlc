@@ -53,6 +53,7 @@ An agent that the list started reports on its task with these. The text comes in
 
   taskhub agent <start number>   the command of a session that the list opens; it becomes the agent
   taskhub turn                   for the agterm plugin's hooks in that session: a turn began or ended, as JSON
+  taskhub deliver <how>          for the same hooks: print what the user wrote to the agent on the page, once
 
   <data> is $TASKHUB_DATA if that is set, for a test build with a list of its own.
   <data>/tasks.db     the store: tasks, notes and half-written text
@@ -116,6 +117,8 @@ func (h *hub) withArguments(name string, args []string) func(context.Context) er
 	switch name {
 	case kindStage, kindNeed, kindFinish, kindPlan:
 		return func(ctx context.Context) error { return h.report(ctx, name, args) }
+	case "deliver":
+		return func(ctx context.Context) error { return h.deliver(ctx, args) }
 	case "add":
 		return func(ctx context.Context) error { return h.add(ctx, args) }
 	case "agent":

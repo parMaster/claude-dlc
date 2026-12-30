@@ -397,12 +397,24 @@ func (s *server) read(r *http.Request) (any, error) {
 	return nil, refusal{"no such address", http.StatusNotFound}
 }
 
-func (s *server) write(r *http.Request) (any, error) {
-	var body struct {
-		Text                                     *string
-		Key, Title, Project, State, Name, Folder string
-		Task                                     int64
+// change is the body of a write; each address uses some of it.
+type change struct {
+	Text                                         *string
+	Key, Title, Project, State, Name, Folder, As string
+	Task, Question, Message                      int64
+	Answer, Typed                                bool
+}
+
+// text is "" when none was sent.
+func (c *change) text() string {
+	if c.Text == nil {
+		return ""
 	}
+	return *c.Text
+}
+
+func (s *server) write(r *http.Request) (any, error) {
+	var body change
 	if err := readBody(r, &body); err != nil {
 		return nil, err
 	}
@@ -420,11 +432,7 @@ func (s *server) write(r *http.Request) (any, error) {
 		id, err := s.store.addTask(ctx, body.Key, body.Title, body.Project, folder)
 		return object{"id": id}, err
 	case "/api/note":
-		var text string
-		if body.Text != nil {
-			text = *body.Text
-		}
-		return object{}, s.store.addNote(ctx, body.Key, body.Task, text)
+		return object{}, s.store.addNote(ctx, body.Key, body.Task, body.text())
 	case "/api/state":
 		return object{}, s.store.setState(ctx, body.Task, body.State)
 	case "/api/draft":
@@ -436,10 +444,6 @@ func (s *server) write(r *http.Request) (any, error) {
 		}
 		project, err := s.store.moveTask(ctx, body.Task, folder)
 		return object{"project": project}, err
-	case "/api/start":
-		return object{}, s.startTask(ctx, body.Task)
-	case "/api/open":
-		return object{}, s.openTask(ctx, body.Task)
 	case "/api/code":
 		return object{"code": s.newCode()}, nil
 	case "/api/stop":
@@ -447,7 +451,23 @@ func (s *server) write(r *http.Request) (any, error) {
 		go s.stop(ctx)
 		return object{}, nil
 	}
-	return nil, refusal{"no such address", http.StatusNotFound}
+	return object{}, s.writeAgent(ctx, r.URL.Path, &body)
+}
+
+// writeAgent does what is about the agent of a task.
+func (s *server) writeAgent(ctx context.Context, path string, body *change) error {
+	switch path {
+	case "/api/start":
+		return s.startTask(ctx, body.Task)
+	case "/api/open":
+		return s.openTask(ctx, body.Task)
+	case "/api/message":
+		return s.writeTo(ctx, draftedMessage{key: body.Key, text: body.text(), task: body.Task, question: body.Question,
+			resend: body.Message, answer: body.Answer, typed: body.Typed})
+	case "/api/put-away":
+		return s.store.putAway(ctx, body.Message, body.As)
+	}
+	return refusal{"no such address", http.StatusNotFound}
 }
 
 func (h *hub) serve(ctx context.Context) error {

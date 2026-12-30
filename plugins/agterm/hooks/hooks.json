@@ -24,7 +24,8 @@
       {
         "hooks": [
           { "type": "command", "command": "bash ${CLAUDE_PLUGIN_ROOT}/scripts/git-info.sh", "timeout": 5 },
-          { "type": "command", "command": "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/mailbox-chat.py claude-hook", "asyncRewake": true, "rewakeSummary": "chat received", "timeout": 2000000 },
+          { "type": "command", "command": "bash ${CLAUDE_PLUGIN_ROOT}/scripts/taskhub-turn.sh", "timeout": 15 },
+          { "type": "command", "command": "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/mailbox-chat.py claude-hook", "asyncRewake": true, "rewakeSummary": "message received", "timeout": 2000000 },
           { "type": "command", "command": "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/mailbox-chat.py codex-hook", "timeout": 10 }
         ]
       }
@@ -34,7 +35,7 @@
         "hooks": [
           { "type": "command", "command": "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/webrev.py record-transcript", "timeout": 5 },
           { "type": "command", "command": "bash ${CLAUDE_PLUGIN_ROOT}/scripts/taskhub-turn.sh", "timeout": 15 },
-          { "type": "command", "command": "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/mailbox-chat.py claude-hook", "asyncRewake": true, "rewakeSummary": "chat received", "timeout": 2000000 }
+          { "type": "command", "command": "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/mailbox-chat.py claude-hook", "asyncRewake": true, "rewakeSummary": "message received", "timeout": 2000000 }
         ]
       }
     ],
@@ -45,6 +46,13 @@
           { "type": "command", "command": "bash ${CLAUDE_PLUGIN_ROOT}/scripts/git-info.sh", "timeout": 5 },
           { "type": "command", "command": "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/inbox.py hook", "timeout": 30 },
           { "type": "command", "command": "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/inbox.py watch-hook", "asyncRewake": true, "rewakeSummary": "CI failed", "timeout": 8000 }
+        ]
+      }
+    ],
+    "PostToolBatch": [
+      {
+        "hooks": [
+          { "type": "command", "command": "bash ${CLAUDE_PLUGIN_ROOT}/scripts/taskhub-turn.sh deliver", "timeout": 15 }
         ]
       }
     ],
@@ -67,7 +75,7 @@
         "hooks": [
           { "type": "command", "command": "bash ${CLAUDE_PLUGIN_ROOT}/scripts/taskhub-turn.sh", "timeout": 15 },
           { "type": "command", "command": "bash ${CLAUDE_PLUGIN_ROOT}/scripts/git-info.sh", "timeout": 5 },
-          { "type": "command", "command": "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/mailbox-chat.py claude-hook", "asyncRewake": true, "rewakeSummary": "chat received", "timeout": 2000000 }
+          { "type": "command", "command": "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/mailbox-chat.py claude-hook", "asyncRewake": true, "rewakeSummary": "message received", "timeout": 2000000 }
         ]
       }
     ],

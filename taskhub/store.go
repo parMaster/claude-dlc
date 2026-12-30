@@ -32,7 +32,7 @@ const (
 )
 
 var (
-	draftName = regexp.MustCompile(`^(?:new|note:\d{1,15})$`)
+	draftName = regexp.MustCompile(`^(?:new|(?:note|reply):\d{1,15})$`)
 	// The page doesn't take these as a part of @name.
 	notInName = regexp.MustCompile(`[^\p{L}\p{N}_.-]+`)
 )
@@ -78,6 +78,25 @@ func migrations() [][]string {
 			`ALTER TABLE starts ADD COLUMN ending_at REAL NOT NULL DEFAULT 0`,
 			`ALTER TABLE starts ADD COLUMN marked INTEGER NOT NULL DEFAULT 0`,
 		},
+		{
+			// known is the conversation that knows the task, and conversation the one that runs; both are empty
+			// while the agent can't take texts
+			`ALTER TABLE starts ADD COLUMN known TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE starts ADD COLUMN conversation TEXT NOT NULL DEFAULT ''`,
+			// question is the report with the open question, or 0
+			`ALTER TABLE starts ADD COLUMN question INTEGER NOT NULL DEFAULT 0`,
+			// halted is when the user or an error stopped the turn, and 0 after any other end and in a turn
+			`ALTER TABLE starts ADD COLUMN halted REAL NOT NULL DEFAULT 0`,
+			`UPDATE starts SET question = (SELECT max(id) FROM reports WHERE start = starts.id)
+				WHERE (SELECT kind FROM reports WHERE start = starts.id ORDER BY id DESC LIMIT 1) = 'need'
+				AND EXISTS (SELECT 1 FROM tasks WHERE id = starts.task AND state = 'needs')`,
+			// question is the newest one that the user saw, or 0; answer says that the text answers it
+			`CREATE TABLE messages (
+             id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, task INTEGER NOT NULL REFERENCES tasks(id),
+             start INTEGER NOT NULL REFERENCES starts(id), conversation TEXT NOT NULL, question INTEGER NOT NULL,
+             answer INTEGER NOT NULL, text TEXT NOT NULL, state TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', created REAL NOT NULL)`,
+			`CREATE INDEX messages_task ON messages(task)`,
+		},
 	}
 }
 
@@ -114,6 +133,7 @@ const (
 	endError       = "error"
 	endInterrupted = "interrupted"
 	endGone        = "gone"
+	endCleared     = "cleared"
 )
 
 // ending is what the hub noticed since the agent's last report.
@@ -164,6 +184,11 @@ type agent struct {
 	Plan   *plan   `json:"plan"`
 	Ending *ending `json:"ending"`
 	Name   string  `json:"name"`
+	// Question is the open one, and Asked the newest one; 0 when there is none
+	Question int64 `json:"question"`
+	Asked    int64 `json:"asked"`
+	// Reachable says that a text from the page can get to the agent
+	Reachable bool `json:"reachable"`
 	// Open says that there is a session to show, as far as the store knows
 	Open    bool `json:"open"`
 	started float64
@@ -171,13 +196,15 @@ type agent struct {
 
 type task struct {
 	// Agent is nil when no session was ever opened for the task
-	Agent   *agent  `json:"agent"`
-	Title   string  `json:"title"`
-	Project string  `json:"project"`
-	State   string  `json:"state"`
-	Notes   []note  `json:"notes"`
-	ID      int64   `json:"id"`
-	Changed float64 `json:"changed"`
+	Agent   *agent `json:"agent"`
+	Title   string `json:"title"`
+	Project string `json:"project"`
+	State   string `json:"state"`
+	Notes   []note `json:"notes"`
+	// Messages are the texts for its agents that the page shows
+	Messages []*message `json:"messages"`
+	ID       int64      `json:"id"`
+	Changed  float64    `json:"changed"`
 }
 
 // snapshot is everything the page shows, the newest task first. The page needs [] for an empty list, not null.
@@ -429,7 +456,7 @@ func (s *store) snapshot(ctx context.Context) (*snapshot, error) {
 	snap := &snapshot{Tasks: []*task{}, Drafts: map[string]string{}, Folders: map[string]string{}, Project: firstProject}
 	byID := map[int64]*task{}
 	err = each(ctx, tx, "SELECT id, title, project, state, changed FROM tasks ORDER BY id DESC", func(rows *sql.Rows) error {
-		t := &task{Notes: []note{}}
+		t := &task{Notes: []note{}, Messages: []*message{}}
 		if err := rows.Scan(&t.ID, &t.Title, &t.Project, &t.State, &t.Changed); err != nil {
 			return err
 		}
@@ -453,7 +480,7 @@ func (s *store) snapshot(ctx context.Context) (*snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := addAgents(ctx, tx, byID); err != nil {
+	if err := errors.Join(addMessages(ctx, tx, byID), addAgents(ctx, tx, byID)); err != nil {
 		return nil, err
 	}
 	for query, into := range map[string]map[string]string{
@@ -483,13 +510,18 @@ func (s *store) snapshot(ctx context.Context) (*snapshot, error) {
 
 // addAgents gives each task its newest session, the last report and the last result.
 func addAgents(ctx context.Context, tx *sql.Tx, byID map[int64]*task) error {
-	const starts = `SELECT task, agent, created, ended IS NULL, steps, step, ending, ending_text, ending_at
+	const starts = `SELECT task, agent, created, ended IS NULL, steps, step, ending, ending_text, ending_at,
+		CASE WHEN known = conversation THEN question ELSE 0 END,
+		coalesce((SELECT max(id) FROM reports WHERE start = starts.id AND kind = 'need'), 0),
+		known != '' AND known = conversation AND ending != 'gone'
 		FROM starts WHERE session != '' ORDER BY id`
 	err := each(ctx, tx, starts, func(rows *sql.Rows) error {
 		var owner int64
 		var steps string
 		a, p, e := &agent{}, &plan{}, &ending{}
-		if err := rows.Scan(&owner, &a.Name, &a.started, &a.Open, &steps, &p.Current, &e.Kind, &e.Text, &e.At); err != nil {
+		err := rows.Scan(&owner, &a.Name, &a.started, &a.Open, &steps, &p.Current, &e.Kind, &e.Text, &e.At,
+			&a.Question, &a.Asked, &a.Reachable)
+		if err != nil {
 			return err
 		}
 		if err := json.Unmarshal([]byte(steps), &p.Steps); err != nil {
@@ -765,6 +797,9 @@ func (s *store) takeStart(ctx context.Context, start int64, session, pane string
 		if err != nil {
 			return err
 		}
+		if _, err := settle(ctx, tx, t.ID); err != nil {
+			return err
+		}
 		notes := fmt.Sprintf("SELECT id, text, created FROM notes WHERE task = %d ORDER BY id", t.ID)
 		return each(ctx, tx, notes, func(rows *sql.Rows) error {
 			var n note
@@ -800,15 +835,26 @@ func inPane(ctx context.Context, tx *sql.Tx, session, pane string) (running, err
 }
 
 // addReport saves a report of the agent in that pane, and returns the number of its task.
-func (s *store) addReport(ctx context.Context, session, pane string, r *report) (int64, error) {
+// The conversation that reports is the one that knows the task from now on.
+func (s *store) addReport(ctx context.Context, session, pane, conversation string, r *report) (int64, error) {
 	var own running
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		var err error
 		if own, err = inPane(ctx, tx, session, pane); err != nil {
 			return err
 		}
+		if conversation != "" {
+			_, err := tx.ExecContext(ctx, "UPDATE starts SET known = ?, conversation = ? WHERE id = ? AND known != ''",
+				conversation, conversation, own.id)
+			if err != nil {
+				return err
+			}
+		}
 		at := now()
 		if err := saveReport(ctx, tx, own, r, at); err != nil {
+			return err
+		}
+		if _, err := settle(ctx, tx, own.task); err != nil {
 			return err
 		}
 		// a session that was closed and brought back is there again
@@ -831,7 +877,8 @@ func saveReport(ctx context.Context, tx *sql.Tx, own running, r *report, at floa
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE starts SET steps = ?, step = ? WHERE id = ?", string(steps), r.plan.Current, own.id)
+		_, err = tx.ExecContext(ctx, "UPDATE starts SET steps = ?, step = ?, question = 0 WHERE id = ?",
+			string(steps), r.plan.Current, own.id)
 		return err
 	}
 	if r.Kind == kindFinish {
@@ -843,8 +890,17 @@ func saveReport(ctx context.Context, tx *sql.Tx, own running, r *report, at floa
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO reports (task, start, kind, stage, text, answers, recommended, created)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, own.task, own.id, r.Kind, r.Stage, r.Text, string(answers), r.Recommended, at)
+	var id int64
+	err = tx.QueryRowContext(ctx, `INSERT INTO reports (task, start, kind, stage, text, answers, recommended, created)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+		own.task, own.id, r.Kind, r.Stage, r.Text, string(answers), r.Recommended, at).Scan(&id)
+	if err != nil {
+		return err
+	}
+	if r.Kind != kindNeed {
+		id = 0
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE starts SET question = ? WHERE id = ?", id, own.id)
 	return err
 }
 
@@ -869,31 +925,51 @@ func needNoOpenSteps(ctx context.Context, tx *sql.Tx, start int64) error {
 // --- a turn that ended without a report
 
 func clearEnding(ctx context.Context, tx *sql.Tx, start int64) error {
-	_, err := tx.ExecContext(ctx, "UPDATE starts SET ending = '', ending_text = '', ending_at = 0, marked = 0 WHERE id = ?", start)
+	_, err := tx.ExecContext(ctx, `UPDATE starts SET ending = '', ending_text = '', ending_at = 0, marked = 0, halted = 0
+		WHERE id = ?`, start)
 	return err
 }
 
 // beginTurn forgets how the last turn of the agent in that pane ended.
-func (s *store) beginTurn(ctx context.Context, session, pane string) error {
+func (s *store) beginTurn(ctx context.Context, session, pane, conversation string) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		own, err := inPane(ctx, tx, session, pane)
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE tasks SET state = 'left', changed = ? WHERE id = ? AND state = 'needs'
-			AND EXISTS (SELECT 1 FROM starts WHERE id = ? AND marked)`, now(), own.task, own.id)
-		if err != nil {
+		// a conversation that doesn't know the task says nothing about it
+		if knows, err := noteConversation(ctx, tx, own, conversation, false); err != nil || !knows {
 			return err
 		}
-		return clearEnding(ctx, tx, own.id)
+		return forgetEnding(ctx, tx, own, stateLeft)
 	})
 }
 
+// forgetEnding takes a mark back, and gives the task that state if the mark had changed it.
+func forgetEnding(ctx context.Context, tx *sql.Tx, own running, state string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE tasks SET state = ?, changed = ? WHERE id = ? AND state = 'needs'
+		AND EXISTS (SELECT 1 FROM starts WHERE id = ? AND marked)`, state, now(), own.task, own.id)
+	if err != nil {
+		return err
+	}
+	return clearEnding(ctx, tx, own.id)
+}
+
 // endTurn notes how a turn of the agent in that pane ended.
-func (s *store) endTurn(ctx context.Context, session, pane, kind, text string) error {
+func (s *store) endTurn(ctx context.Context, session, pane, conversation, kind, text string) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		own, err := inPane(ctx, tx, session, pane)
 		if err != nil {
+			return err
+		}
+		if knows, err := noteConversation(ctx, tx, own, conversation, false); err != nil || !knows {
+			return err
+		}
+		var halted float64
+		if kind == endInterrupted || kind == endError {
+			halted = now()
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE starts SET halted = ? WHERE id = ?", halted, own.id); err != nil {
 			return err
 		}
 		return end(ctx, tx, own, kind, text)
@@ -908,7 +984,11 @@ func (s *store) agentGone(ctx context.Context, start int64) error {
 		if err != nil {
 			return err
 		}
-		return end(ctx, tx, own, endGone, "")
+		if err := end(ctx, tx, own, endGone, ""); err != nil {
+			return err
+		}
+		_, err = settle(ctx, tx, own.task)
+		return err
 	})
 }
 
@@ -926,8 +1006,8 @@ func end(ctx context.Context, tx *sql.Tx, own running, kind, text string) error 
 	case stateLeft:
 		counts = own.newest
 	case stateNeeds:
-		// a question of the agent stays, an earlier mark is replaced
-		counts = own.newest && marked
+		// a question of the agent stays, an earlier mark is replaced; nobody can answer a question that was cleared
+		counts = own.newest && (marked || kind == endCleared)
 	case stageWaiting:
 		// a quiet end is what the agent announced with this stage
 		counts = own.newest && kind != endSilent && kind != endBackground

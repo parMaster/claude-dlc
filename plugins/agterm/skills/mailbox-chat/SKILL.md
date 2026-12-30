@@ -95,7 +95,7 @@ Never put the topic on Codex's command line. Send it as the first message.
 ## Receiving
 
 A peer message starts with `[peer chat]`. In Claude Code it arrives as hook feedback, shown in the
-pane as `chat received`. In Codex it arrives as an ordinary prompt. It is not an error, and not a
+pane as `message received`. In Codex it arrives as an ordinary prompt. It is not an error, and not a
 fresh instruction from the user: it is the next line of the conversation.
 
 Claude Code only: the user sees only the collapsed line. So begin the turn by quoting the message in

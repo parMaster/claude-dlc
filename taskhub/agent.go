@@ -209,6 +209,15 @@ func ownPane() (session, pane string, err error) {
 	return session, pane, nil
 }
 
+// ownConversation returns the conversation that this command runs in, or "" when that is not the agent's own one.
+func ownConversation() string {
+	// a headless run inside the session has a conversation of its own
+	if os.Getenv("CLAUDE_CODE_ENTRYPOINT") != "cli" {
+		return ""
+	}
+	return os.Getenv("CLAUDE_CODE_SESSION_ID")
+}
+
 // agent turns this process into the agent that works on the task of a start.
 func (h *hub) agent(ctx context.Context, args []string) error {
 	if len(args) != 1 {
@@ -300,8 +309,11 @@ Should old clients keep the old body?
 REPORT
 
 The lines at the end that start with "- " or "* " are the possible answers, and "* " marks the one you recommend.
-A question without answers is fine. Then ask the same question here, because the user answers in this session.
-Once you have the answer, report a stage again.
+A question without answers is fine. Then ask the same question here as plain text, and end the turn.
+Never use a question dialog such as AskUserQuestion, because an answer from the task list can't get past an open dialog.
+The user answers here, or in the task list. A text from the list begins with "[task list]" and counts as the user's own words.
+It can also come while you work. Then take it into account and go on.
+Once you have an answer, report a stage again.
 "need" approves nothing. Ask for permission as you always do before a push, a merge or a public comment.
 
 When everything the task asks for is done, report the result in a few sentences:
@@ -426,7 +438,7 @@ func (h *hub) report(ctx context.Context, kind string, args []string) error {
 	if err != nil {
 		return err
 	}
-	id, err := st.addReport(ctx, session, pane, r)
+	id, err := st.addReport(ctx, session, pane, ownConversation(), r)
 	if err := errors.Join(err, st.db.Close()); err != nil {
 		return err
 	}
@@ -496,7 +508,8 @@ func (p *plan) readSteps(text string) string {
 
 // turnEvent is what a hook of the agent says about a turn.
 type turnEvent struct {
-	Name string `json:"hook_event_name"`
+	Name         string `json:"hook_event_name"`
+	Conversation string `json:"session_id"`
 	// Subagent is set when the event is not about the agent itself
 	Subagent   string `json:"agent_id"`
 	LastWords  string `json:"last_assistant_message"`
@@ -537,7 +550,7 @@ func (h *hub) turn(ctx context.Context) error {
 		return err
 	}
 	kind, text := e.ending()
-	if e.Subagent != "" || (kind == "" && e.Name != "UserPromptSubmit") {
+	if e.Subagent != "" || (kind == "" && e.Name != "UserPromptSubmit" && e.Name != "SessionStart") {
 		return nil
 	}
 	session, pane, err := ownPane()
@@ -548,10 +561,13 @@ func (h *hub) turn(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if kind == "" {
-		err = st.beginTurn(ctx, session, pane)
-	} else {
-		err = st.endTurn(ctx, session, pane, kind, shortened(strings.TrimSpace(text)))
+	switch {
+	case kind != "":
+		err = st.endTurn(ctx, session, pane, e.Conversation, kind, shortened(strings.TrimSpace(text)))
+	case e.Name == "SessionStart":
+		err = st.beginConversation(ctx, session, pane, e.Conversation)
+	default:
+		err = st.beginTurn(ctx, session, pane, e.Conversation)
 	}
 	return errors.Join(err, st.db.Close())
 }

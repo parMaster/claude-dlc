@@ -4,6 +4,28 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## taskhub 0.6.0 - 2026-12-30
+
+Update the agterm plugin to 4.7.0 together with this. Without it, you still answer in the session. The same goes for
+sessions that are open during the update.
+
+- Answer Claude on its task: click an offered answer, or write your own text. "Write to Claude" also works while
+  Claude is busy and when it is finished.
+- An answer to an old question never lands on a new one. It comes back with the reason, and you can send it again, keep
+  it as a note, or drop it. The same happens after `/clear`, or when Claude is gone.
+- `/clear` in a task's session turns the row orange, because Claude no longer knows the task.
+- After Esc or an error, only a text that you write later wakes Claude.
+- New command `taskhub deliver`, with which the plugin's hooks fetch your texts.
+
+## agterm 4.7.0 - 2026-12-30
+
+Update `taskhub` to 0.6.0 together with this: `go install github.com/parMaster/claude-dlc/taskhub@latest`.
+
+- In a session of the task list, the mailbox receiver also delivers what you write on the task, and it keeps listening
+  after Esc. Chat between panes works as before.
+- New `PostToolBatch` hook line, which hands your text to a working Claude after its current tool calls.
+- A message that wakes Claude now shows as "message received" instead of "chat received".
+
 ## taskhub 0.5.0 - 2026-12-30
 
 Update the agterm plugin to 4.6.0 together with this. Without it, `taskhub add` asks for permission.

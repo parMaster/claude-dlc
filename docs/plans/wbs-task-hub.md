@@ -20,7 +20,7 @@ you ──▶ hub page (agterm overlay)
         hub server ◀──▶ task store (SQLite) ◀── report commands ── agent sessions
           │                                                            ▲
           ├── opens and closes sessions ───────────────────────────────┤
-          └── message number ──▶ pane mailbox ──▶ hook wakes the agent ┘
+          └── ring, no text ───▶ pane mailbox ──▶ hook wakes the agent ┘
 
 later: router (a small Claude session) decides where your text goes
 ```
@@ -219,10 +219,10 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 
 ### Iteration 3: Answer from the hub
 - **Tickets:** T7, T8
-- **Status:** not started
+- **Status:** done
 - **Grouping rationale:** The stale check decides what a message carries, so delivery without it would be rebuilt at once.
 - **What you get:** Pick an offered answer or write your own on the task, and the agent continues. A text that could not be delivered stays visible with the reason.
-- **Design:** the mailbox carries only a message number and the text stays in the store. Before showing it, the hook checks the pane, the conversation and the number of the latest question. A "yes" to an old question goes back to the hub and never answers a new one.
+- **Design:** the mailbox carries only a ring without a number, and the text stays in the store. Before showing it, the hook's call of `taskhub deliver` checks the pane, the conversation and the number of the latest question. A "yes" to an old question goes back to the hub and never answers a new one.
 - **Done when:** replies reach an idle agent and a working one, and tests cover `/clear`, a newer question, a lost message and a closed session.
 - **Watch for:**
   - `Waiter` takes every message of its pane. A second waiter would compete for the same mail, so extend this one.
@@ -328,3 +328,5 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 - 2026-12-30: Iteration 2c (project from the folder, T25) added, to be done right after 2b.
 - 2026-12-30: Iteration 2c done: in `taskhub` 0.4.0 a folder leads to its project, and "general" has no folder any more.
 - 2026-12-30: Iteration 2d (add a task from a session, T26) added and done without a plan: `taskhub` 0.5.0 has the command `add`. It needs agterm plugin 4.6.0.
+- 2026-12-30: Iteration 3 (Answer from the hub) kicked off for planning.
+- 2026-12-30: Iteration 3 done: `taskhub` 0.6.0 delivers answers and other texts from the page to the agent. It needs agterm plugin 4.7.0.
