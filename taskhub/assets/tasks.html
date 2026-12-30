@@ -85,6 +85,10 @@ textarea:focus { border-color: var(--accent); }
 .answers .act:hover { border-color: var(--accent); } .answers .rec { border-color: var(--needs); }
 .answers span { margin-left: 10px; font-size: 12px; color: var(--needs); }
 .card > .act + .act { margin-left: 6px; }
+.card .name { margin-top: 6px; font-size: 12px; color: var(--muted); }
+.card pre { margin: 4px 0 8px; padding: 6px 10px; border-left: 2px solid var(--rule); color: var(--fg); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.card .choices { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; } .choices .act { color: var(--fg); text-align: left; overflow-wrap: anywhere; }
+.choices .act:hover:enabled { border-color: var(--accent); } .choices .act:disabled { color: var(--faint); cursor: default; }
 </style>
 </head>
 <body hidden>
@@ -297,6 +301,9 @@ const folderForm = (t, ask) => {
 };
 const folderLine = (t, folder) => { const line = el('div', 'lives', folder || 'no folder'); line.append(btn('', folder ? 'change' : 'set', () => askFolder(t, false))); return line; };
 
+// what the row shows: an open prompt or review needs the user in every state, and leaves the state itself alone
+const shownState = (t) => t.calls ? 'needs' : t.state;
+const agentName = (t) => t.agent.name[0].toUpperCase() + t.agent.name.slice(1);
 const asks = (t) => Boolean(t.state === 'needs' && t.agent && t.agent.question && t.agent.last && t.agent.last.kind === 'need');
 const unsent = (t) => t.messages.filter((m) => m.state === 'waiting');
 const answered = (t) => t.messages.some((m) => m.answer && m.question === t.agent.asked && (m.state === 'waiting' || m.state === 'delivered'));
@@ -337,6 +344,60 @@ const askCard = (t) => {
   if (t.agent.open && !gone(t)) card.append(btn('act', t.agent.reachable ? 'Open the session' : 'Answer in the session', () => openSession(t)));
   return card;
 };
+const callHead = (text, at) => { const head = el('div', 'head', text + ', '), time = el('span'); time.dataset.at = at; head.append(time); return head; };
+// several prompts of a task can be answered at once, so each click counts for its own prompt
+const answerPrompt = (t, p, as) => once({id: 'prompt:' + p.id}, async () => {
+  const name = 'prompt:' + p.id, text = as === 'refuse' ? drafts[name] || '' : '';
+  // the answer takes the text with it, so a late draft must not bring it back
+  clearTimeout(waits[name]); drafts[name] = ''; dirty.delete(name); showTitle();
+  if (!await act('/api/prompt', {prompt: p.id, as, text}) && text) { drafts[name] = text; dirty.set(name, true); showTitle(); }
+});
+const promptCard = (t, p) => {
+  const card = el('div', 'card ask'), who = agentName(t) + (p.subagent ? ' (subagent ' + p.subagent + ')' : '');
+  card.append(callHead(p.state === 'answered' ? 'Answered, ' + agentName(t) + ' picks it up' : who + (p.dialog ? ' asks in its session' : ' asks for permission'), p.created), el('p', '', p.title));
+  for (const part of p.shows) { if (part.name) card.append(el('div', 'name', part.name)); card.append(el('pre', '', part.text)); }
+  if (p.folder) card.append(el('div', 'name', 'in ' + p.folder));
+  if (p.state === 'answered') return card;
+  const choices = el('div', 'choices'), inSession = () => btn('act', p.dialog || p.state === 'session' ? 'Answer in the session' : 'Open the session', () => openSession(t));
+  if (p.dialog || p.state === 'session') { choices.append(inSession()); card.append(choices); return card; }
+  const allow = p.long ? [] : [btn('act', 'Allow once', () => answerPrompt(t, p, 'once'))];
+  if (!p.long && p.always.length) allow.push(btn('act', 'Always allow: ' + p.always.join(', '), () => answerPrompt(t, p, 'always')));
+  choices.append(...allow, btn('act', 'Refuse', () => answerPrompt(t, p, 'refuse')));
+  if (p.long || p.subagent) choices.append(inSession());
+  const name = 'prompt:' + p.id, why = el('textarea');
+  // an allowed tool takes no text along, and a text must not get lost with a click
+  const follow = () => allow.forEach((b) => { b.disabled = Boolean(why.value.trim()); });
+  why.placeholder = 'Say why, or what to do instead'; why.value = drafts[name] || ''; follow();
+  why.oninput = () => { typed(name, why.value); follow(); };
+  why.onkeydown = (e) => { if (e.key === 'Enter' && e.metaKey && !e.isComposing && why.value.trim()) { e.preventDefault(); answerPrompt(t, p, 'refuse'); } };
+  card.append(choices, why, el('div', 'hint', 'A text goes with "Refuse", also with ⌘Enter.' + (allow.length > 1 ? ' "Always allow" is saved ' + p.saved.join(' and ') + '.' : '') + (p.long ? ' This is too long to be shown in full, so allow it in the session.' : '') + (p.subagent ? ' The session shows this only after you open it from here.' : '')));
+  return card;
+};
+const reviewCard = (t, r) => {
+  const card = el('div', 'card ask'), choices = el('div', 'choices');
+  choices.append(btn('act', 'Review', () => once(t, () => act('/api/review', {review: r.id}))), btn('act', 'Cancel the review', () => once(t, () => act('/api/cancel-review', {review: r.id}))));
+  card.append(callHead(agentName(t) + ' waits for your review', r.created), el('p', '', r.name), choices);
+  return card;
+};
+const elsewhereCard = (t) => { const card = el('div', 'card ask'); card.append(callHead(agentName(t) + ' asks something in its session', t.agent.elsewhere), btn('act', 'Open the session', () => openSession(t))); return card; };
+// Each card stays the same node while it says the same, so a reason that is being written survives the others.
+const drawCalls = (t, box, reply) => {
+  const old = box.cards || new Map(), a = t.agent, wanted = box.cards = new Map();
+  const add = (key, sign, make) => { const was = old.get(key); wanted.set(key, was && was.sign === sign ? was : {sign, node: make()}); };
+  if (a) {
+    for (const p of a.prompts) add('prompt:' + p.id, JSON.stringify(p), () => promptCard(t, p));
+    for (const r of a.reviews) add('review:' + r.id, JSON.stringify(r), () => reviewCard(t, r));
+    if (a.elsewhere) add('elsewhere', String(a.elsewhere), () => elsewhereCard(t));
+  }
+  for (const key of old.keys()) if (!wanted.has(key) && drafts[key]) {
+    // the prompt was answered elsewhere while the user wrote
+    const name = 'reply:' + t.id;
+    reply.value = (reply.value ? reply.value + '\n' : '') + drafts[key];
+    clearTimeout(waits[key]); delete drafts[key]; dirty.delete(key); typed(name, reply.value);
+    toast('The prompt was answered already. Your text is in the field "' + reply.placeholder + '".');
+  }
+  place(box, [...wanted.values()].map((card) => card.node));
+};
 const write = (t, body) => once(t, () => act('/api/message', {task: t.id, key: newKey(), ...body}));
 const textCard = (t, m) => {
   const back = m.state === 'returned', card = el('div', back ? 'card ask' : 'card'), time = el('span');
@@ -353,8 +414,14 @@ const textCard = (t, m) => {
 const resultCard = (r) => { const card = el('div', 'card result'), text = el('p'); text.append(linked(r.text)); card.append(el('div', 'head', 'Result'), text); return card; };
 const agentButton = (t) => t.agent && t.agent.open && (!gone(t) || t.state === 'done') ? btn('go', 'Open', () => openSession(t)) : t.state === 'done' ? el('span') : btn('go start', 'Start', () => startAgent(t));
 const said = (t) => {
-  if (!t.agent || t.state === 'done') return null;
-  const r = t.agent.last, e = t.agent.ending, p = t.agent.plan, line = el('span', 'said');
+  if (!t.agent || shownState(t) === 'done') return null;
+  const r = t.agent.last, e = t.agent.ending, p = t.agent.plan, line = el('span', 'said'), [prompt] = t.agent.prompts, [review] = t.agent.reviews;
+  if (t.calls) {
+    if (prompt) line.append(el('b', '', prompt.dialog ? 'asks something in its session' : 'asks for permission'), prompt.shows.length ? prompt.shows[0].text : prompt.title);
+    else if (review) line.append(el('b', '', 'waits for your review'), review.name);
+    else line.append(el('b', '', 'asks something in its session'));
+    return line;
+  }
   const step = p ? [el('span', 'step', 'step ' + p.current + ' of ' + p.steps.length)] : [];
   if (unsent(t).length) line.append(el('b', '', 'your text is on its way'), unsent(t)[0].text);
   else if (asks(t)) line.append(r.text);
@@ -385,10 +452,10 @@ const detail = (t) => {
       submit(reply, b, '/api/message', body).then((sent) => { if (!sent) to = was; });
     };
     send.append(b, el('div', 'hint', '⌘Enter sends it to the agent.'));
-    box.append(el('div', 'states'), el('div'), el('div'), send, el('div'), el('div', 'notes'), a, el('div', 'hint', '⌘Enter saves the note, for you and the next agent. A half-written text is kept.'));
+    box.append(el('div', 'states'), el('div'), el('div'), el('div'), send, el('div'), el('div', 'notes'), a, el('div', 'hint', '⌘Enter saves the note, for you and the next agent. A half-written text is kept.'));
     return box;
   });
-  const [states, folder, cards, send, more, notes] = d.children;
+  const [states, folder, calls, cards, send, more, notes] = d.children;
   if (states.dataset.state !== t.state) {
     states.dataset.state = t.state;
     states.replaceChildren(...Object.entries(STATES).map(([k, text]) => btn(t.state === k ? 'on' : '', text, () => set(t, k))));
@@ -400,6 +467,7 @@ const detail = (t) => {
     Object.assign(folder, {ask, path});
     if (!same) folder.replaceChildren(...(ask ? [folderForm(t, ask)] : [folderLine(t, path)]));
   }
+  drawCalls(t, calls, send.firstChild);
   send.hidden = !(t.agent && (t.agent.reachable || send.firstChild.value));
   const sign = JSON.stringify([t.agent, t.state, t.messages, t.messages.map(slow)]);
   if (cards.dataset.sign !== sign) {
@@ -416,12 +484,12 @@ const row = (t) => {
     const r = el('div'), time = el('span', 'age'); r.tabIndex = 0; time.dataset.at = t.changed;
     const box = btn('box', '', () => set(t, t.state === 'done' ? 'left' : 'done')); box.title = t.state === 'done' ? 'Reopen' : 'Done';
     const mid = el('span', 'mid'), line = said(t); mid.append(el('span', 't', t.title)); if (line) mid.append(line);
-    r.append(box, el('span', 'num', '#' + t.id), mid, el('span', 'tag', t.state === 'needs' || t.state === 'waiting' ? STATES[t.state] : ''), agentButton(t), time);
+    r.append(box, el('span', 'num', '#' + t.id), mid, el('span', 'tag', ['needs', 'waiting'].includes(shownState(t)) ? STATES[shownState(t)] : ''), agentButton(t), time);
     r.onclick = () => { openId = openId === t.id ? null : t.id; draw(); };
     r.onkeydown = (e) => { if (e.key === 'Enter' && e.target === r) r.click(); };
     return r;
   });
-  r.className = 'row ' + t.state + (openId === t.id ? ' open' : '');
+  r.className = 'row ' + shownState(t) + (openId === t.id ? ' open' : '');
   return r;
 };
 const heading = (name, count) => reuse('group:' + name, String(count), () => { const h = el('h2', '', name); h.append(el('span', '', String(count))); return h; });
@@ -432,7 +500,7 @@ $('tabs').append(...tabs, el('span', 'sp'), el('span', '', 'Tasks'));
 
 const draw = () => {
   if (!data) return;
-  const shows = (k) => (t) => k === 'open' ? t.state !== 'done' : t.state === k;
+  const shows = (k) => (t) => k === 'open' ? shownState(t) !== 'done' : shownState(t) === k;
   TABS.forEach(([k, text, cls], i) => {
     const label = data.tasks.filter(shows(k)).length + ' ' + text;
     if (tabs[i].textContent !== label) tabs[i].textContent = label;
@@ -441,7 +509,7 @@ const draw = () => {
   // the newest task comes first, so the projects come in the order of their newest task
   const shown = data.tasks.filter(shows(view)), wanted = [];
   for (const name of new Set(shown.map((t) => t.project))) {
-    const mine = shown.filter((t) => t.project === name).sort((a, b) => RANK[a.state] - RANK[b.state] || b.id - a.id);
+    const mine = shown.filter((t) => t.project === name).sort((a, b) => RANK[shownState(a)] - RANK[shownState(b)] || b.id - a.id);
     wanted.push(heading(name, mine.length));
     for (const t of mine) { wanted.push(row(t)); if (openId === t.id) wanted.push(detail(t)); }
   }

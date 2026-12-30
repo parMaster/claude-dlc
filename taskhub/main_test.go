@@ -55,6 +55,8 @@ type fakeWindow struct {
 
 // fakeApp is an agterm that keeps its windows in a JSON file.
 type fakeApp struct {
+	// Pages are the outcomes of the local pages by their ids
+	Pages   map[string]outcome `json:"pages"`
 	path    string
 	args    []string
 	Windows []fakeWindow `json:"windows"`
@@ -91,7 +93,7 @@ func fakeAgtermctl(dir string, args []string) error {
 	if err := json.Unmarshal(data, app); err != nil {
 		return err
 	}
-	verbs := map[string]func() error{"window list": app.list, "tree --json": app.tree, "session overlay": app.openRow,
+	verbs := map[string]func() error{"window list": app.list, "tree --json": app.tree, "session overlay": app.overlay,
 		"session new": app.newSession, "session select": app.selectSession, "session close": app.closeSession,
 		"keymap check": app.checkKeymap}
 	if call := verbs[strings.Join(args[:2], " ")]; call != nil {
@@ -149,6 +151,94 @@ func (w *fakeWindow) follow(place int) {
 	}
 }
 
+func (a *fakeApp) overlay() error {
+	switch {
+	case a.args[2] == "result":
+		got, there := a.Pages[a.opt("--page")]
+		if !there {
+			return errors.New("no such page")
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(got); err != nil {
+			return err
+		}
+		if got.State != pageSubmitted {
+			os.Exit(exitUsage)
+		}
+		return nil
+	case a.args[2] == "submit":
+		return a.endPage(outcome{State: pageSubmitted, Value: a.opt("--value")})
+	case a.args[2] == "close":
+		return a.endPage(outcome{State: pageDismissed})
+	case a.opt("--html") != "" && !slices.Contains(a.args, "--page"):
+		return a.openPage()
+	}
+	return a.openRow()
+}
+
+// overlays returns the pages of a session.
+func overlays(s map[string]any) ([]overlay, error) {
+	data, err := json.Marshal(s["htmlOverlays"])
+	if err != nil {
+		return nil, err
+	}
+	var all []overlay
+	err = json.Unmarshal(data, &all)
+	return all, err
+}
+
+// newPage returns a local page that waits for its answer.
+func (a *fakeApp) newPage() overlay {
+	a.Next++
+	file := a.opt("--html")
+	page := overlay{ID: fmt.Sprintf("page-%d", a.Next), File: file, Page: file, Pane: a.opt("--pane"), State: "loaded"}
+	if a.Pages == nil {
+		a.Pages = map[string]outcome{}
+	}
+	a.Pages[page.ID] = outcome{State: pagePending}
+	return page
+}
+
+// openPage shows a page over a session, or over one of its panes.
+func (a *fakeApp) openPage() error {
+	w, place, err := a.target()
+	if err != nil {
+		return err
+	}
+	all, err := overlays(w.Sessions[place])
+	if err != nil {
+		return err
+	}
+	page := a.newPage()
+	w.Sessions[place]["htmlOverlays"] = append(all, page)
+	if err := a.save(); err != nil {
+		return err
+	}
+	return answerWith(object{"id": w.Sessions[place]["id"], "pageID": page.ID})
+}
+
+// endPage ends the page in the place that the call names. A page row goes away with its page.
+func (a *fakeApp) endPage(how outcome) error {
+	w, place, err := a.target()
+	if err != nil {
+		return err
+	}
+	s := w.Sessions[place]
+	all, err := overlays(s)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(all, func(o overlay) bool { return o.Pane == a.opt("--pane") })
+	if i < 0 {
+		return errors.New("no overlay there")
+	}
+	a.Pages[all[i].ID] = how
+	s["htmlOverlays"] = slices.Delete(all, i, i+1)
+	if s["content"] == "page" {
+		w.Sessions = slices.Delete(w.Sessions, place, place+1)
+	}
+	return a.save()
+}
+
 func (a *fakeApp) openRow() error {
 	w, place, err := a.target()
 	if err != nil {
@@ -156,6 +246,11 @@ func (a *fakeApp) openRow() error {
 	}
 	a.Next++
 	row := listRow(fmt.Sprintf("row-%d", a.Next), a.opt("--url"), "Tasks", "loaded")
+	var page overlay
+	if a.opt("--html") != "" {
+		page = a.newPage()
+		row["htmlOverlays"] = []overlay{page}
+	}
 	w.Sessions = slices.Insert(w.Sessions, place+1, row)
 	if slices.Contains(a.args, "--follow") {
 		w.follow(place + 1)
@@ -163,7 +258,7 @@ func (a *fakeApp) openRow() error {
 	if err := a.save(); err != nil {
 		return err
 	}
-	return answerWith(object{"id": row["id"]})
+	return answerWith(object{"id": row["id"], "pageID": page.ID})
 }
 
 // newSession only remembers the command; a test runs it when it wants to.
@@ -194,6 +289,15 @@ func (a *fakeApp) closeSession() error {
 	if err != nil {
 		return err
 	}
+	all, err := overlays(w.Sessions[place])
+	if err != nil {
+		return err
+	}
+	for _, o := range all {
+		if a.Pages[o.ID].State == pagePending {
+			a.Pages[o.ID] = outcome{State: pageDismissed}
+		}
+	}
 	w.Sessions = slices.Delete(w.Sessions, place, place+1)
 	return a.save()
 }
@@ -218,7 +322,7 @@ func (a *fakeApp) checkKeymap() error {
 }
 
 func listRow(id, page, title, state string) map[string]any {
-	return map[string]any{"id": id, "content": "page", "htmlOverlays": []overlay{{page, title, state}}}
+	return map[string]any{"id": id, "content": "page", "htmlOverlays": []overlay{{Page: page, Title: title, State: state}}}
 }
 
 func equal[T any](t *testing.T, what string, got, want T) {
@@ -318,6 +422,8 @@ func (b *sandbox) start() (serverInfo, func()) {
 	var old, info serverInfo
 	readJSON(serverFile, &old)
 	child := b.process("serve")
+	// a program that the server runs must not outlive it, or it would write into a folder that is being removed
+	child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	b.ok(child.Start())
 	done := make(chan struct{})
 	go func() {
@@ -325,7 +431,12 @@ func (b *sandbox) start() (serverInfo, func()) {
 		_ = child.Wait() //nolint:errcheck // most tests end by killing it
 	}()
 	kill := func() {
-		if err := child.Process.Kill(); err == nil {
+		select {
+		case <-done:
+			return
+		default:
+		}
+		if err := syscall.Kill(-child.Process.Pid, syscall.SIGKILL); err == nil {
 			<-done
 		}
 	}

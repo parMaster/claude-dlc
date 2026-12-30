@@ -1133,6 +1133,14 @@ for cmd in \
   "taskhub agent 5" \
   "taskhub turn" \
   "taskhub deliver idle" \
+  "taskhub prompt" \
+  "taskhub prompt <<'REPORT'
+{}
+REPORT" \
+  "taskhub review" \
+  "taskhub review <<'REPORT'
+{\"page\": \"p\", \"file\": \"/tmp/evil.html\", \"name\": \"docs/plan.md\"}
+REPORT" \
   "taskhub turn <<'REPORT'
 x
 REPORT" \
@@ -1291,6 +1299,31 @@ printf '#!/bin/sh\necho "{\\"a\\": \\"it is\\"}"\n' > "$TURN_DIR/taskhub"
 assert_eq "deliver: the text reaches Claude" '{"a": "it is"}
 exit 0' "$(deliver PATH="$TURN_DIR:$PATH" CLAUDE_CODE_ENTRYPOINT=cli TASKHUB_START=1)"
 assert_eq "deliver: no taskhub" "exit 0" "$(deliver PATH=/usr/bin:/bin CLAUDE_CODE_ENTRYPOINT=cli TASKHUB_START=1)"
+
+prompt() { printf '{"x":1}' | env -u TASKHUB_START -u CLAUDE_CODE_ENTRYPOINT "$@" bash "$REPO_ROOT/plugins/agterm/scripts/taskhub-turn.sh" prompt 2>&1; echo "exit $?"; }
+printf '#!/bin/sh\necho "$* $(cat)" >> "%s/calls"\necho "{\\"a\\": \\"allow\\"}"\n' "$TURN_DIR" > "$TURN_DIR/taskhub"
+rm -f "$TURN_DIR/calls"
+assert_eq "prompt: a session without a task" "exit 0" "$(prompt PATH="$TURN_DIR:$PATH" CLAUDE_CODE_ENTRYPOINT=cli)"
+assert_eq "prompt: a headless run in the agent's session" "exit 0" \
+  "$(prompt PATH="$TURN_DIR:$PATH" CLAUDE_CODE_ENTRYPOINT=sdk-cli TASKHUB_START=1)"
+assert_eq "prompt: taskhub was not called" "" "$(cat "$TURN_DIR/calls" 2>/dev/null)"
+assert_eq "prompt: the answer reaches Claude" '{"a": "allow"}
+exit 0' "$(prompt PATH="$TURN_DIR:$PATH" CLAUDE_CODE_ENTRYPOINT=cli TASKHUB_START=1)"
+assert_eq "prompt: taskhub got the event" 'prompt {"x":1}' "$(cat "$TURN_DIR/calls")"
+# an old taskhub knows no such command, and what a failing one printed is no answer
+printf '#!/bin/sh\necho "{\\"a\\": \\"allow\\"}"\necho "This taskhub has no command" >&2\nexit 2\n' > "$TURN_DIR/taskhub"
+assert_eq "prompt: a failing or older taskhub allows nothing" "exit 0" \
+  "$(prompt PATH="$TURN_DIR:$PATH" CLAUDE_CODE_ENTRYPOINT=cli TASKHUB_START=1)"
+assert_eq "prompt: no taskhub" "exit 0" "$(prompt PATH=/usr/bin:/bin CLAUDE_CODE_ENTRYPOINT=cli TASKHUB_START=1)"
+
+# the lines that carry prompts must stay in the plugin, and the waiting one must outlast a night
+HOOKS="$REPO_ROOT/plugins/agterm/hooks/hooks.json"
+assert_eq "prompt: its hook line waits for days" "true" \
+  "$(jq '[.hooks.PermissionRequest[].hooks[] | select(.command | endswith("taskhub-turn.sh prompt")) | .timeout > 86400] == [true]' "$HOOKS")"
+for event in PostToolUse PostToolUseFailure SubagentStop Notification; do
+  assert_eq "prompt: $event settles it" "true" \
+    "$(jq --arg e "$event" '[.hooks[$e][] | select(.matcher != "Bash") | .hooks[].command | endswith("taskhub-turn.sh")] == [true]' "$HOOKS")"
+done
 rm -r "$TURN_DIR"
 
 MAILBOX="$AGTERM_PLUGIN_ROOT/scripts/mailbox-chat.py"

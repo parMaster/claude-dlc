@@ -54,6 +54,8 @@ An agent that the list started reports on its task with these. The text comes in
   taskhub agent <start number>   the command of a session that the list opens; it becomes the agent
   taskhub turn                   for the agterm plugin's hooks in that session: a turn began or ended, as JSON
   taskhub deliver <how>          for the same hooks: print what the user wrote to the agent on the page, once
+  taskhub prompt                 for the same hooks: show a permission prompt on the task, wait, print the user's answer
+  taskhub review                 for the plugin's webrev.py in that session: show on the task that a page waits for the user
 
   <data> is $TASKHUB_DATA if that is set, for a test build with a list of its own.
   <data>/tasks.db     the store: tasks, notes and half-written text
@@ -108,6 +110,10 @@ func (h *hub) command(name string) func(context.Context) error {
 		return h.serve
 	case "turn":
 		return h.turn
+	case "prompt":
+		return h.prompt
+	case "review":
+		return h.review
 	}
 	return nil
 }

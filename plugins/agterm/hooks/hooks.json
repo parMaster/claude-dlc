@@ -47,6 +47,40 @@
           { "type": "command", "command": "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/inbox.py hook", "timeout": 30 },
           { "type": "command", "command": "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/inbox.py watch-hook", "asyncRewake": true, "rewakeSummary": "CI failed", "timeout": 8000 }
         ]
+      },
+      {
+        "hooks": [
+          { "type": "command", "command": "bash ${CLAUDE_PLUGIN_ROOT}/scripts/taskhub-turn.sh", "timeout": 15 }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          { "type": "command", "command": "bash ${CLAUDE_PLUGIN_ROOT}/scripts/taskhub-turn.sh", "timeout": 15 }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          { "type": "command", "command": "bash ${CLAUDE_PLUGIN_ROOT}/scripts/taskhub-turn.sh prompt", "timeout": 2000000 }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "permission_prompt",
+        "hooks": [
+          { "type": "command", "command": "bash ${CLAUDE_PLUGIN_ROOT}/scripts/taskhub-turn.sh", "timeout": 15 }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "bash ${CLAUDE_PLUGIN_ROOT}/scripts/taskhub-turn.sh", "timeout": 15 }
+        ]
       }
     ],
     "PostToolBatch": [

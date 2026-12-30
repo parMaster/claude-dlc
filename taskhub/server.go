@@ -177,6 +177,8 @@ type server struct {
 	mu       sync.Mutex
 	// starting is held while a session opens, so the next start sees it
 	starting sync.Mutex
+	// reviewing is held while a review is looked at or changed
+	reviewing sync.Mutex
 }
 
 func token(size int) string {
@@ -401,7 +403,7 @@ func (s *server) read(r *http.Request) (any, error) {
 type change struct {
 	Text                                         *string
 	Key, Title, Project, State, Name, Folder, As string
-	Task, Question, Message                      int64
+	Task, Question, Message, Prompt, Review      int64
 	Answer, Typed                                bool
 }
 
@@ -466,6 +468,12 @@ func (s *server) writeAgent(ctx context.Context, path string, body *change) erro
 			resend: body.Message, answer: body.Answer, typed: body.Typed})
 	case "/api/put-away":
 		return s.store.putAway(ctx, body.Message, body.As)
+	case "/api/prompt":
+		return s.store.answerPrompt(ctx, body.Prompt, body.As, body.text())
+	case "/api/review":
+		return s.openReview(ctx, body.Review)
+	case "/api/cancel-review":
+		return s.cancelReview(ctx, body.Review)
 	}
 	return refusal{"no such address", http.StatusNotFound}
 }
@@ -508,6 +516,7 @@ func (h *hub) serve(ctx context.Context) error {
 	watching, cancel := context.WithCancel(ctx)
 	var watch sync.WaitGroup
 	watch.Go(func() { s.watch(watching) })
+	watch.Go(func() { s.watchReviews(watching) })
 	defer watch.Wait()
 	defer cancel()
 	return s.serve()

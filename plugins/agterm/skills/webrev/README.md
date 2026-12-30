@@ -27,6 +27,8 @@ Umputun).
   your file note says what you need to decide.
 - **Long reviews.** A review can outlast Claude Code's 10-minute call limit. Claude reattaches to the open page
   with `webrev.py wait`.
+- **Task list.** In a session that the [task list](../../../../README.md#tasks) started, the review also shows on the
+  task. You can review there or in the session, and the first answer counts.
 
 The [`annotate`](../annotate/SKILL.md) skill uses the same page for Claude's own last reply.
 

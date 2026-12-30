@@ -1,6 +1,6 @@
 ---
 name: tasks
-description: Set up and open the agterm task list - every task of the user in one page of its own, with a shortcut, quick capture, notes, four states, and a button that starts Claude on a task, shows its steps and when it stops, and takes the user's answers. Explicit-only, /agterm:tasks.
+description: Set up and open the agterm task list - every task of the user in one page of its own, with a shortcut, quick capture, notes, four states, and a button that starts Claude on a task, shows its steps and when it stops, and takes the user's answers, also to permission prompts and reviews. Explicit-only, /agterm:tasks.
 disable-model-invocation: true
 allowed-tools: Bash
 ---

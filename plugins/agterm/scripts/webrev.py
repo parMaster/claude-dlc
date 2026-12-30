@@ -415,6 +415,17 @@ def await_page(page_id: str, session: str, pane: str, output: Path) -> tuple[str
     return state, text
 
 
+def tell_task_list(page_id: str, page_file: Path, name: str) -> None:
+    """Show the review on its task, in a session that the task list started; nothing here may disturb the review."""
+    if not os.environ.get("TASKHUB_START"):
+        return
+    about = json.dumps({"page": page_id, "file": str(page_file), "name": name})
+    try:
+        subprocess.run(["taskhub", "review"], input=about, capture_output=True, text=True, check=False, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def review(file: Path, opts: ReviewOptions) -> int:
     session = os.environ.get("AGTERM_SESSION_ID")
     if not session:
@@ -446,6 +457,7 @@ def review(file: Path, opts: ReviewOptions) -> int:
     print(f"webrev: page {page_id}\nwebrev: backup {output}", file=sys.stderr, flush=True)
     if opts.fit:
         zoom_fit(page_id, session, width, height)
+    tell_task_list(page_id, page_file, opts.title or display_path(file))
     state, text = await_page(page_id, session, opts.pane or os.environ.get("AGTERM_PANE", ""), output)
     # the file backs theme reloads while the page is up, so a killed waiter or a failed read leaves it
     if state in ("submitted", "dismissed"):

@@ -249,9 +249,9 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 
 ### Iteration 5: Prompts and reviews in the hub
 - **Tickets:** T9, T10
-- **Status:** not started
+- **Status:** done
 - **Grouping rationale:** Both show a question the agent asked elsewhere as the same "needs you" card, and both send the answer back to where it was asked.
-- **What you get:** "Allow this command?" appears on the task with the full command and the same choices as in the session. A waiting `webrev` review appears too and opens over the hub.
+- **What you get:** "Allow this command?" appears on the task with the full command, and a `PermissionRequest` hook hands the click to Claude. A waiting `webrev` review appears too and opens beside the list.
 - **Done when:** a task that hits several permission prompts and one review is finished without opening its session.
 - **Watch for:**
   - Test first: can a prompt be read reliably from the transcript and the screen, and answered with `agtermctl session type`? If not, show the prompt and link to the session.
@@ -330,3 +330,5 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 - 2026-12-30: Iteration 2d (add a task from a session, T26) added and done without a plan: `taskhub` 0.5.0 has the command `add`. It needs agterm plugin 4.6.0.
 - 2026-12-30: Iteration 3 (Answer from the hub) kicked off for planning.
 - 2026-12-30: Iteration 3 done: `taskhub` 0.6.0 delivers answers and other texts from the page to the agent. It needs agterm plugin 4.7.0.
+- 2026-12-30: Iteration 5 (Prompts and reviews in the hub) kicked off for planning. The test it asked for succeeded: a `PermissionRequest` hook reads and answers prompts, so no keys are typed into a session.
+- 2026-12-30: Iteration 5 done: `taskhub` 0.7.0 takes answers to permission prompts and opens reviews from the list. It needs agterm plugin 4.8.0. Prompts and a review were tried live in two separate tasks.

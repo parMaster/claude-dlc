@@ -138,6 +138,9 @@ func (s *server) openTask(ctx context.Context, id int64) error {
 	if found == nil {
 		return userError(fmt.Sprintf("The session of #%d is closed. Start the task again.", id))
 	}
+	if err := s.store.releasePrompts(ctx, w.start); err != nil {
+		return err
+	}
 	return show(ctx, found)
 }
 
@@ -310,7 +313,8 @@ REPORT
 
 The lines at the end that start with "- " or "* " are the possible answers, and "* " marks the one you recommend.
 A question without answers is fine. Then ask the same question here as plain text, and end the turn.
-Never use a question dialog such as AskUserQuestion, because an answer from the task list can't get past an open dialog.
+Never use a question dialog such as AskUserQuestion, and never ask for the approval of a plan with ExitPlanMode,
+because the task list can't answer these dialogs. Report need instead.
 The user answers here, or in the task list. A text from the list begins with "[task list]" and counts as the user's own words.
 It can also come while you work. Then take it into account and go on.
 Once you have an answer, report a stage again.
@@ -511,9 +515,17 @@ type turnEvent struct {
 	Name         string `json:"hook_event_name"`
 	Conversation string `json:"session_id"`
 	// Subagent is set when the event is not about the agent itself
-	Subagent   string `json:"agent_id"`
-	LastWords  string `json:"last_assistant_message"`
-	Error      string `json:"error"`
+	Subagent     string `json:"agent_id"`
+	SubagentType string `json:"agent_type"`
+	LastWords    string `json:"last_assistant_message"`
+	Error        string `json:"error"`
+	// Tool and Input are what the agent wants to do, or has done
+	Tool        string            `json:"tool_name"`
+	Input       json.RawMessage   `json:"tool_input"`
+	Suggestions []json.RawMessage `json:"permission_suggestions"`
+	Cwd         string            `json:"cwd"`
+	// Notice is the kind of a notification
+	Notice     string `json:"notification_type"`
 	Background []struct {
 		Type, Description, Command string
 	} `json:"background_tasks"`
@@ -550,7 +562,8 @@ func (h *hub) turn(ctx context.Context) error {
 		return err
 	}
 	kind, text := e.ending()
-	if e.Subagent != "" || (kind == "" && e.Name != "UserPromptSubmit" && e.Name != "SessionStart") {
+	ofTurn := e.Subagent == "" && (kind != "" || e.Name == "UserPromptSubmit" || e.Name == "SessionStart")
+	if !ofTurn && !e.aboutPrompts() {
 		return nil
 	}
 	session, pane, err := ownPane()
@@ -561,7 +574,11 @@ func (h *hub) turn(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if e.aboutPrompts() {
+		err = st.notePrompts(ctx, session, pane, &e)
+	}
 	switch {
+	case !ofTurn || err != nil:
 	case kind != "":
 		err = st.endTurn(ctx, session, pane, e.Conversation, kind, shortened(strings.TrimSpace(text)))
 	case e.Name == "SessionStart":
@@ -661,17 +678,28 @@ func (s *server) watch(ctx context.Context) {
 	}
 }
 
+// lookForAgents finds the agents that ended, and the commands that ended while a prompt still waited for its answer.
 func (s *server) lookForAgents(ctx context.Context) error {
 	all, err := s.store.watched(ctx)
-	if err != nil || len(all) == 0 {
+	if err != nil {
 		return err
 	}
-	pids := make([]int, 0, len(all))
+	waiters, err := s.store.waiters(ctx)
+	if err != nil || len(all)+len(waiters) == 0 {
+		return err
+	}
+	pids := make([]int, 0, len(all)+len(waiters))
 	for _, w := range all {
 		pids = append(pids, w.process.pid)
 	}
+	for _, p := range waiters {
+		pids = append(pids, p.pid)
+	}
 	found, err := births(ctx, pids...)
 	if err != nil {
+		return err
+	}
+	if err := s.store.dropWaiters(ctx, waiters, found); err != nil {
 		return err
 	}
 	gone := slices.DeleteFunc(all, func(w watched) bool { return w.process.among(found) })

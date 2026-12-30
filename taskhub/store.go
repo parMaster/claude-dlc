@@ -32,7 +32,7 @@ const (
 )
 
 var (
-	draftName = regexp.MustCompile(`^(?:new|(?:note|reply):\d{1,15})$`)
+	draftName = regexp.MustCompile(`^(?:new|(?:note|reply|prompt):\d{1,15})$`)
 	// The page doesn't take these as a part of @name.
 	notInName = regexp.MustCompile(`[^\p{L}\p{N}_.-]+`)
 )
@@ -96,6 +96,25 @@ func migrations() [][]string {
              start INTEGER NOT NULL REFERENCES starts(id), conversation TEXT NOT NULL, question INTEGER NOT NULL,
              answer INTEGER NOT NULL, text TEXT NOT NULL, state TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', created REAL NOT NULL)`,
 			`CREATE INDEX messages_task ON messages(task)`,
+		},
+		{
+			// agent is the number of the subagent that asks, or empty; digest names the input after the input itself is
+			// deleted. rules is a JSON list. pid and born name the command that waits, and pid is 0 when none does.
+			`CREATE TABLE prompts (
+             id INTEGER PRIMARY KEY AUTOINCREMENT, start INTEGER NOT NULL REFERENCES starts(id), agent TEXT NOT NULL,
+             agent_type TEXT NOT NULL, tool TEXT NOT NULL, input TEXT NOT NULL, digest TEXT NOT NULL, folder TEXT NOT NULL,
+             rules TEXT NOT NULL, pid INTEGER NOT NULL, born REAL NOT NULL, state TEXT NOT NULL,
+             decision TEXT NOT NULL DEFAULT '', created REAL NOT NULL)`,
+			`CREATE INDEX prompts_start ON prompts(start)`,
+			// since when the session asks something that no hook announced, or 0, and which subagent asks it
+			`ALTER TABLE starts ADD COLUMN elsewhere REAL NOT NULL DEFAULT 0`,
+			`ALTER TABLE starts ADD COLUMN elsewhere_agent TEXT NOT NULL DEFAULT ''`,
+			// page is agterm's id of the page in the session, and file what it shows. The copy beside the list has a row
+			// of its own; both of its columns are empty while it is closed.
+			`CREATE TABLE reviews (
+             id INTEGER PRIMARY KEY AUTOINCREMENT, start INTEGER NOT NULL REFERENCES starts(id), page TEXT NOT NULL UNIQUE,
+             session TEXT NOT NULL, file TEXT NOT NULL, name TEXT NOT NULL, copy_row TEXT NOT NULL DEFAULT '',
+             copy_page TEXT NOT NULL DEFAULT '', created REAL NOT NULL)`,
 		},
 	}
 }
@@ -184,14 +203,19 @@ type agent struct {
 	Plan   *plan   `json:"plan"`
 	Ending *ending `json:"ending"`
 	Name   string  `json:"name"`
+	// Prompts and Reviews wait for the user
+	Prompts []*permission `json:"prompts"`
+	Reviews []*review     `json:"reviews"`
 	// Question is the open one, and Asked the newest one; 0 when there is none
 	Question int64 `json:"question"`
 	Asked    int64 `json:"asked"`
+	// Elsewhere is since when the session asks something that no hook announced, or 0
+	Elsewhere float64 `json:"elsewhere"`
+	started   float64
 	// Reachable says that a text from the page can get to the agent
 	Reachable bool `json:"reachable"`
 	// Open says that there is a session to show, as far as the store knows
-	Open    bool `json:"open"`
-	started float64
+	Open bool `json:"open"`
 }
 
 type task struct {
@@ -205,6 +229,8 @@ type task struct {
 	Messages []*message `json:"messages"`
 	ID       int64      `json:"id"`
 	Changed  float64    `json:"changed"`
+	// Calls says that a prompt or a review waits for the user, whatever the state is
+	Calls bool `json:"calls"`
 }
 
 // snapshot is everything the page shows, the newest task first. The page needs [] for an empty list, not null.
@@ -232,8 +258,9 @@ func openStore(ctx context.Context, path string, steps [][]string) (*store, erro
 	}
 	// settings count per connection, so they are part of the address
 	address := url.URL{Scheme: "file", Path: path, RawQuery: url.Values{
-		"mode":    {"rw"},
-		"_pragma": {fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()), "foreign_keys(1)"},
+		"mode": {"rw"},
+		// a prompt can hold the content of a file, which must not stay in the free pages of the store
+		"_pragma": {fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()), "foreign_keys(1)", "secure_delete(1)"},
 	}.Encode()}
 	db, err := sql.Open("sqlite3", address.String())
 	if err != nil {
@@ -415,7 +442,7 @@ func (s *store) setState(ctx context.Context, id int64, state string) error {
 	})
 }
 
-// saveDraft keeps half-written text under "new" or "note:<number>"; an empty one is forgotten.
+// saveDraft keeps half-written text under "new" or a name like "note:<number>"; an empty one is forgotten.
 func (s *store) saveDraft(ctx context.Context, name string, text *string) error {
 	if !draftName.MatchString(name) || text == nil {
 		return badRequestError("not a draft")
@@ -480,7 +507,7 @@ func (s *store) snapshot(ctx context.Context) (*snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := errors.Join(addMessages(ctx, tx, byID), addAgents(ctx, tx, byID)); err != nil {
+	if err := errors.Join(addMessages(ctx, tx, byID), addAgents(ctx, tx, byID), addCalls(ctx, tx, byID)); err != nil {
 		return nil, err
 	}
 	for query, into := range map[string]map[string]string{
@@ -513,14 +540,14 @@ func addAgents(ctx context.Context, tx *sql.Tx, byID map[int64]*task) error {
 	const starts = `SELECT task, agent, created, ended IS NULL, steps, step, ending, ending_text, ending_at,
 		CASE WHEN known = conversation THEN question ELSE 0 END,
 		coalesce((SELECT max(id) FROM reports WHERE start = starts.id AND kind = 'need'), 0),
-		known != '' AND known = conversation AND ending != 'gone'
+		known != '' AND known = conversation AND ending != 'gone', elsewhere
 		FROM starts WHERE session != '' ORDER BY id`
 	err := each(ctx, tx, starts, func(rows *sql.Rows) error {
 		var owner int64
 		var steps string
-		a, p, e := &agent{}, &plan{}, &ending{}
+		a, p, e := &agent{Prompts: []*permission{}, Reviews: []*review{}}, &plan{}, &ending{}
 		err := rows.Scan(&owner, &a.Name, &a.started, &a.Open, &steps, &p.Current, &e.Kind, &e.Text, &e.At,
-			&a.Question, &a.Asked, &a.Reachable)
+			&a.Question, &a.Asked, &a.Reachable, &a.Elsewhere)
 		if err != nil {
 			return err
 		}
@@ -565,6 +592,17 @@ func addAgents(ctx context.Context, tx *sql.Tx, byID map[int64]*task) error {
 		}
 		return nil
 	})
+}
+
+// addCalls gives the agent of each task what waits for the user, besides its reports.
+func addCalls(ctx context.Context, tx *sql.Tx, byID map[int64]*task) error {
+	if err := errors.Join(addPrompts(ctx, tx, byID), addReviews(ctx, tx, byID)); err != nil {
+		return err
+	}
+	for _, t := range byID {
+		t.Calls = t.Agent != nil && (len(t.Agent.Prompts) > 0 || len(t.Agent.Reviews) > 0 || t.Agent.Elsewhere > 0)
+	}
+	return nil
 }
 
 // --- the project of a folder
@@ -984,7 +1022,7 @@ func (s *store) agentGone(ctx context.Context, start int64) error {
 		if err != nil {
 			return err
 		}
-		if err := end(ctx, tx, own, endGone, ""); err != nil {
+		if err := errors.Join(end(ctx, tx, own, endGone, ""), settleAll(ctx, tx, start)); err != nil {
 			return err
 		}
 		_, err = settle(ctx, tx, own.task)

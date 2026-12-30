@@ -83,6 +83,11 @@ type overlay struct {
 	Page  string `json:"page"`
 	Title string `json:"title"`
 	State string `json:"state"`
+	ID    string `json:"id"`
+	// File is set when the page shows one
+	File string `json:"file"`
+	// Pane is empty for a page over the whole session
+	Pane string `json:"pane"`
 }
 
 type session struct {

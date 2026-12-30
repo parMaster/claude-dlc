@@ -402,10 +402,6 @@ func (h *hub) deliver(ctx context.Context, args []string) error {
 		if err := json.NewDecoder(h.in).Decode(&e); err != nil {
 			return err
 		}
-		// what a subagent is told never reaches the agent itself
-		if e.Subagent != "" {
-			return nil
-		}
 	}
 	session, pane, err := ownPane()
 	if err != nil {
@@ -415,7 +411,15 @@ func (h *hub) deliver(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	text, err := st.takeMessages(ctx, session, pane, e.Conversation, args[0])
+	if e.aboutPrompts() {
+		// a prompt that stays open by mistake is no reason to hold the texts back
+		err = st.notePrompts(ctx, session, pane, &e)
+	}
+	var text string
+	// what a subagent is told never reaches the agent itself
+	if e.Subagent == "" {
+		text, err = st.takeMessages(ctx, session, pane, e.Conversation, args[0])
+	}
 	if err := errors.Join(err, st.db.Close()); err != nil || text == "" {
 		return err
 	}

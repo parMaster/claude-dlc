@@ -211,6 +211,44 @@ class TestReview(unittest.TestCase):
         patcher = mock.patch("tempfile.gettempdir", return_value=tmp.name)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # these tests may run in a session of the task list, which must not get their pages
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("TASKHUB_START", None)
+
+    def review_in_hub(self, name: str, script: str | None, **env: str) -> str:
+        """Review a file with script as the taskhub on the PATH; return what it was given."""
+        folder = self.tmp / name
+        folder.mkdir()
+        got = folder / "got"
+        if script is not None:
+            (folder / "taskhub").write_text(f"#!/bin/sh\n{script}\n".replace("GOT", f'"{got}"'), encoding="utf-8")
+            (folder / "taskhub").chmod(0o755)
+        doc = folder / "a.md"
+        doc.write_text("x\n", encoding="utf-8")
+        opened = done(0, json.dumps({"result": {"pageID": "P"}}))
+        with mock.patch.dict(os.environ, {"AGTERM_SESSION_ID": "S", "PATH": f"{folder}:/usr/bin:/bin", **env}), \
+                mock.patch.object(webrev, "agtermctl", return_value=opened), \
+                mock.patch.object(webrev, "wait_outcome", return_value=("submitted", "## a.md:1 ( )\nx\n")), \
+                mock.patch("sys.stdout") as out, mock.patch("sys.stderr"):
+            self.assertEqual(webrev.review(doc, ReviewOptions(title="it's \"the\" plan")), 0)
+        out.write.assert_called_with("## a.md:1 ( )\nx\n")
+        return got.read_text(encoding="utf-8") if got.exists() else ""
+
+    def test_review_tells_the_task_list(self) -> None:
+        command, _, about = self.review_in_hub("hub", 'echo "$*" > GOT; cat >> GOT', TASKHUB_START="1").partition("\n")
+        self.assertEqual(command, "review")
+        data = json.loads(about)
+        self.assertEqual((data["page"], data["name"]), ("P", "it's \"the\" plan"))
+        self.assertEqual(Path(data["file"]).parent, self.tmp / "webrev")
+
+    def test_review_works_without_the_task_list(self) -> None:
+        self.assertEqual(self.review_in_hub("no-hub", "echo called > GOT"), "")
+        self.review_in_hub("old", 'echo "no command" >&2; exit 2', TASKHUB_START="1")
+        self.review_in_hub("missing", None, TASKHUB_START="1")
+        with mock.patch.object(webrev.subprocess, "run", side_effect=subprocess.TimeoutExpired("taskhub", 5)):
+            self.review_in_hub("slow", None, TASKHUB_START="1")
 
     def test_size_percent(self) -> None:
         self.assertEqual(webrev.size_percent("60"), 60)

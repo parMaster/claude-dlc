@@ -4,6 +4,29 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## taskhub 0.7.0 - 2026-12-30
+
+Update the agterm plugin to 4.8.0 together with this. Without it, prompts and reviews show in the session only. The
+same goes for sessions that are open during the update.
+
+- Answer permission prompts on the task: "Allow once", "Always allow" with the rule that Claude Code suggests, or
+  "Refuse" with a reason. The card shows the whole input, and makes invisible characters visible.
+- The dialog in the session still works, and the first answer counts. An answer goes to its own prompt only, and
+  nothing but a click allows one.
+- A waiting `webrev` review shows on its task and opens in a row beside the list.
+- The row is orange while a prompt or a review waits, whatever the state of the task is.
+- A prompt that only the session can answer shows as "asks something in its session".
+- New commands `taskhub prompt` and `taskhub review`, for the plugin's hooks and its `webrev.py`.
+
+## agterm 4.8.0 - 2026-12-30
+
+Update `taskhub` to 0.7.0 together with this: `go install github.com/parMaster/claude-dlc/taskhub@latest`.
+
+- In a session of the task list, a `PermissionRequest` hook shows the prompt on the task and hands your answer to
+  Claude. New lines for `PostToolUse`, `PostToolUseFailure`, `SubagentStop` and `Notification` tell the list when a
+  prompt is settled. In other sessions these lines do nothing.
+- `webrev` shows its review on the task as well. Outside such a session it works as before.
+
 ## taskhub 0.6.0 - 2026-12-30
 
 Update the agterm plugin to 4.7.0 together with this. Without it, you still answer in the session. The same goes for
