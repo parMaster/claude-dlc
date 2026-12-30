@@ -150,6 +150,15 @@ func TestSetupRefusesABinaryOfGoRun(t *testing.T) {
 	}
 }
 
+func TestSetupRefusesATestBuild(t *testing.T) {
+	b := newSetup(t)
+	t.Setenv(dataVariable, filepath.Join(b.dir, "try"))
+	if code, out, err := b.run("setup"); code != 1 || out != "" || !strings.Contains(err, dataVariable) {
+		t.Errorf("got %d %q %q", code, out, err)
+	}
+	equal(t, "conf files", []string{b.read(b.hooks), b.read(b.keymap)}, []string{ownHooks, ownKeymap})
+}
+
 func TestConfLinesStartFromHomeWherePossible(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

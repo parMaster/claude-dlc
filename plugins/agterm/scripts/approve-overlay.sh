@@ -5,7 +5,8 @@
 # codex-spawn.sh, so opening a page or spawning a session works without a
 # permission rule in settings. A saved rule can't do it: the script path holds
 # the plugin version. Skill allowed-tools can't either: it doesn't bypass the
-# auto-mode classifier. It also approves `taskhub setup` and `taskhub open`.
+# auto-mode classifier. It also approves `taskhub setup` and `taskhub open`, and
+# the reports `taskhub stage`, `need` and `finish` with their text in a heredoc.
 #
 # Anything else gets no output, leaving the normal permission flow in charge;
 # this hook never denies.
@@ -38,25 +39,32 @@ allow() {
   exit 0
 }
 
-# mailbox-chat.py: `status`, `status --wait-codex`, or `say --stdin` fed by one
-# quoted heredoc. A quoted heredoc expands nothing, so its body is plain text; the
-# end marker must be the last line, or the shell would run whatever follows it.
+# Prints what stands before the `<<` when a command is one call fed by one quoted
+# heredoc, and fails for anything else. A quoted heredoc expands nothing, so its body
+# is plain text; the end marker must be the last line, or the shell would run whatever
+# follows it.
+before_heredoc() {
+  local text=$1 first call tag body line
+  local re="^([a-z -]+) <<'([A-Za-z_][A-Za-z0-9_]*)'\$"
+  case "$text" in *$'\r'*) return 1 ;; esac
+  first=${text%%$'\n'*}
+  [ "$first" != "$text" ] || return 1
+  [[ "$first" =~ $re ]] || return 1
+  call=${BASH_REMATCH[1]} tag=${BASH_REMATCH[2]}
+  body=${text#*$'\n'}
+  [ "$body" != "$tag" ] && [ "${body##*$'\n'}" = "$tag" ] || return 1
+  while IFS= read -r line; do
+    [ "$line" = "$tag" ] && return 1
+  done <<< "${body%$'\n'*}"
+  printf '%s' "$call"
+}
+
+# mailbox-chat.py: `status`, `status --wait-codex`, or `say --stdin` with a heredoc.
 if REST=$(strip_prefix python3 mailbox-chat.py); then
   [ "$REST" = status ] && allow "agterm mailbox chat: status of the other pane"
   [ "$REST" = "status --wait-codex" ] && allow "agterm mailbox chat: wait for Codex in the other pane"
-  case "$REST" in *$'\r'*) exit 0 ;; esac
-  FIRST=${REST%%$'\n'*}
-  [ "$FIRST" != "$REST" ] || exit 0
-  [[ "$FIRST" =~ ^say\ --stdin\ \<\<\'([A-Za-z_][A-Za-z0-9_]*)\'$ ]] || exit 0
-  TAG=${BASH_REMATCH[1]}
-  BODY=${REST#*$'\n'}
-  [ "${BODY##*$'\n'}" = "$TAG" ] || [ "$BODY" = "$TAG" ] || exit 0
-  case "$BODY" in "$TAG") ;; *) BODY=${BODY%$'\n'*} ;; esac
-  [ "$BODY" = "$TAG" ] && exit 0
-  while IFS= read -r line; do
-    [ "$line" = "$TAG" ] && exit 0
-  done <<< "$BODY"
-  allow "agterm mailbox chat: send a message to the other pane"
+  [ "$(before_heredoc "$REST")" = "say --stdin" ] && allow "agterm mailbox chat: send a message to the other pane"
+  exit 0
 fi
 
 # limits-panel.py: only the bare `setup`, which writes the panel's own files and opens it
@@ -69,6 +77,12 @@ fi
 # the list's own files and show it. Its name is looked up on the PATH, like python3.
 case "$COMMAND" in
   "taskhub setup" | "taskhub open") allow "agterm task list: set up and open it" ;;
+  # An agent's reports on its own task. taskhub checks the name of the stage.
+  # `taskhub agent` starts an agent, and no agent has a reason to call it.
+  "taskhub "*)
+    [[ "$(before_heredoc "$COMMAND")" =~ ^taskhub\ (stage\ [a-z]+|need|finish)$ ]] && allow "agterm task list: report on this session's task"
+    exit 0
+    ;;
 esac
 
 # Spawn scripts: "<cwd>" "<name>" "<prompt file>" ["<flags>"]. The script types

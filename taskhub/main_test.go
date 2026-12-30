@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,6 +23,13 @@ func TestMain(m *testing.M) {
 	if filepath.Base(os.Args[0]) == "agtermctl" {
 		if err := fakeAgtermctl(os.Getenv("TASKHUB_TEST_DIR"), os.Args[1:]); err != nil {
 			_, _ = fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if filepath.Base(os.Args[0]) == "claude" {
+		if err := fakeClaude(os.Getenv("TASKHUB_TEST_DIR"), os.Args); err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		os.Exit(0)
@@ -53,6 +61,8 @@ type fakeApp struct {
 	Next    int          `json:"next"`
 	// Taken says that another command has the default shortcut
 	Taken bool `json:"taken"`
+	// Full says that no new session can be opened
+	Full bool `json:"full"`
 }
 
 // fakeAgtermctl does one call on the fake agterm and logs it.
@@ -82,7 +92,8 @@ func fakeAgtermctl(dir string, args []string) error {
 		return err
 	}
 	verbs := map[string]func() error{"window list": app.list, "tree --json": app.tree, "session overlay": app.openRow,
-		"session select": app.selectSession, "session close": app.closeSession, "keymap check": app.checkKeymap}
+		"session new": app.newSession, "session select": app.selectSession, "session close": app.closeSession,
+		"keymap check": app.checkKeymap}
 	if call := verbs[strings.Join(args[:2], " ")]; call != nil {
 		return call()
 	}
@@ -153,6 +164,20 @@ func (a *fakeApp) openRow() error {
 		return err
 	}
 	return answerWith(object{"id": row["id"]})
+}
+
+// newSession only remembers the command; a test runs it when it wants to.
+func (a *fakeApp) newSession() error {
+	if a.Full {
+		return errors.New("no room for a session")
+	}
+	a.Next++
+	id := fmt.Sprintf("session-%d", a.Next)
+	a.Windows[0].Sessions = append(a.Windows[0].Sessions, map[string]any{"id": id, "cwd": a.opt("--cwd"), "command": a.opt("--command")})
+	if err := a.save(); err != nil {
+		return err
+	}
+	return answerWith(object{"id": id})
 }
 
 func (a *fakeApp) selectSession() error {
@@ -230,7 +255,7 @@ func newSandbox(t *testing.T) *sandbox {
 		t.Fatal(err)
 	}
 	b := &sandbox{T: t, dir: dir, binary: filepath.Join(dir, "bin", "taskhub"), out: &bytes.Buffer{}}
-	b.hub = newHub(b.out)
+	b.hub = newHub(strings.NewReader(""), b.out)
 	b.hub.binary = func() (string, error) { return b.binary, nil }
 	for _, entry := range os.Environ() {
 		if name, _, _ := strings.Cut(entry, "="); strings.HasPrefix(name, "AGTERM") || strings.HasPrefix(name, "AGT_") {
@@ -242,6 +267,7 @@ func newSandbox(t *testing.T) *sandbox {
 		"TASKHUB_TEST_DIR": dir, "TASKHUB_TEST_AS": "taskhub"} {
 		t.Setenv(name, value)
 	}
+	b.unset(dataVariable)
 	b.data = dataDir()
 	b.db = filepath.Join(b.data, "tasks.db")
 	self, err := os.Executable()
@@ -393,7 +419,7 @@ func (b *sandbox) run(args ...string) (code int, stdout, stderr string) {
 
 func TestUnknownCommandNamesTheUpdate(t *testing.T) {
 	b := newSandbox(t)
-	code, out, err := b.run("stage")
+	code, out, err := b.run("later", "extra")
 	if code != exitUsage || out != "" || !strings.Contains(err, installLine) || strings.Count(err, "\n") != 1 {
 		t.Errorf("got %d %q %q", code, out, err)
 	}

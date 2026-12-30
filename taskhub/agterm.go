@@ -26,7 +26,9 @@ const (
 )
 
 // rowPage matches the address of this list's page on any port.
-var rowPage = regexp.MustCompile(`^http://127\.0\.0\.1:\d+` + pagePath + `(#|$)`)
+func rowPage() *regexp.Regexp {
+	return regexp.MustCompile(`^http://127\.0\.0\.1:\d+` + listPath() + `(#|$)`)
+}
 
 // result is what a finished agtermctl left behind.
 type result struct {
@@ -89,6 +91,7 @@ type session struct {
 	ID         string `json:"id"`
 	Content    string `json:"content"`
 	Parent     string `json:"parent"`
+	Cwd        string `json:"cwd"`
 	// HTMLOverlays starts with the page of a page row
 	HTMLOverlays   []overlay `json:"htmlOverlays"`
 	LastSelectedAt float64   `json:"lastSelectedAt"`
@@ -133,8 +136,9 @@ func sessions(ctx context.Context) ([]*session, error) {
 // listRows returns the rows that show this list.
 func listRows(everything []*session) []*session {
 	var rows []*session
+	own := rowPage()
 	for _, s := range everything {
-		if s.Content == "page" && s.RemoteHost == nil && len(s.HTMLOverlays) > 0 && rowPage.MatchString(s.HTMLOverlays[0].Page) {
+		if s.Content == "page" && s.RemoteHost == nil && len(s.HTMLOverlays) > 0 && own.MatchString(s.HTMLOverlays[0].Page) {
 			rows = append(rows, s)
 		}
 	}
@@ -173,7 +177,7 @@ func newRow(ctx context.Context, info serverInfo, target, window string, follow 
 		return userError("The task server does not answer.")
 	}
 	// agterm saves this address, so it holds a code that is used up a moment later, never the secret
-	args := at(target, window, "session", "overlay", "open", "--url", info.url(pagePath)+"#"+got.Code,
+	args := at(target, window, "session", "overlay", "open", "--url", info.url(listPath())+"#"+got.Code,
 		"--page", "--js", "--chromeless", "--json")
 	if follow {
 		args = append(args, "--follow")
@@ -185,7 +189,11 @@ func newRow(ctx context.Context, info serverInfo, target, window string, follow 
 	if row.ID == "" {
 		return userError("agterm did not say which row it opened.")
 	}
-	_, err := agterm(ctx, at(row.ID, window, "session", "rename", "Tasks")...)
+	name := "Tasks"
+	if os.Getenv(dataVariable) != "" {
+		name = "Tasks (test build)"
+	}
+	_, err := agterm(ctx, at(row.ID, window, "session", "rename", name)...)
 	return err
 }
 

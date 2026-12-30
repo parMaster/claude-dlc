@@ -161,13 +161,13 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 
 ### Iteration 2a: Agents report
 - **Tickets:** T4, T5
-- **Status:** not started
+- **Status:** done
 - **Grouping rationale:** Report commands have no caller until a session starts with instructions to use them. Kept as small as possible, because the rest of the epic is built through the hub once this works.
 - **What you get:** A button starts Claude on a task, in the task's project. Its row shows what the agent last said it is doing, and how long ago. The row turns orange when the agent asks something. One click opens the session, and the answer is given there.
-- **Commands:**
-  - `stage <name> '<sentence>'`: analyzing, planning, implementing, reviewing, finalizing, or waiting for something outside
-  - `need '<question>' '<answer>' …`: one answer is marked as recommended
-  - `finish '<result>'`: the task is done, and the result stays on it
+- **Commands,** each with its text in a quoted heredoc:
+  - `stage <name>` with a sentence: analyzing, planning, implementing, reviewing, finalizing, or waiting for something outside
+  - `need` with a question, then an answer per line: `- ` for each, and `* ` for the recommended one
+  - `finish` with the result: the task is done, and the result stays on it
 - **Done when:** in manual mode, a real task from this epic goes from start to finish with no prompt caused by the hub.
 - **Watch for:**
   - A project is only a name today. Starting an agent needs its folder, so decide where that comes from.
@@ -295,3 +295,4 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 - 2026-12-30: Iteration 1b (Go port) kicked off for planning.
 - 2026-12-30: Iteration 1b done: the task list is the Go program `taskhub` 0.1.0, and the Python version is deleted.
 - 2026-12-30: Iteration 2 split into 2a (agents report) and 2b (steps and silence), so real work can run through the hub sooner. Iteration 2a kicked off for planning.
+- 2026-12-30: Iteration 2a done: `taskhub` 0.2.0 starts Claude on a task and shows its reports. It needs agterm plugin 4.4.0.

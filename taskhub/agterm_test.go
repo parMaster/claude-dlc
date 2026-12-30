@@ -163,16 +163,53 @@ func TestTheSecretIsInNoCommandLineOrLog(t *testing.T) {
 func TestTheServerForgetsTheSessionThatStartedIt(t *testing.T) {
 	newAgterm(t)
 	t.Setenv("AGTERM_PANE_ID", "p")
+	t.Setenv("AGTERM_SESSION_ID", "s1")
 	t.Setenv("ZMX_SESSION", "z")
-	keeps := false
+	t.Setenv("AGTERM_SOCKET", "/tmp/agterm.sock")
+	t.Setenv(dataVariable, "/tmp/try")
+	var kept []string
 	for _, entry := range serverEnv() {
-		if strings.HasPrefix(entry, "AGT") || strings.HasPrefix(entry, "ZMX_") {
-			t.Error("the server would get", entry)
+		name, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(name, "AGT") || strings.HasPrefix(name, "ZMX_") || name == "XDG_STATE_HOME" || name == dataVariable {
+			kept = append(kept, name)
 		}
-		keeps = keeps || strings.HasPrefix(entry, "XDG_STATE_HOME=")
 	}
-	if !keeps {
-		t.Error("the server would look for its store elsewhere")
+	slices.Sort(kept)
+	// it needs the way to agterm to open sessions there, and the way to its store
+	equal(t, "variables of the server", kept, []string{"AGTERMCTL", "AGTERM_SOCKET", dataVariable, "XDG_STATE_HOME"})
+}
+
+func TestAnotherStoreHasItsOwnServerAndRow(t *testing.T) {
+	b := newAgterm(t)
+	b.press()
+	first, before := b.info(), b.read(b.db)
+	installed := b.data
+	b.data = filepath.Join(b.dir, "try data")
+	b.ok(os.Mkdir(b.data, privateDir))
+	t.Setenv(dataVariable, b.data)
+	b.press()
+	want := rows{"w1": {"s1", "row-2", "row-1", "s2"}}
+	equal(t, "rows", b.rows(), want)
+	if b.info() == first {
+		t.Error("both lists use one server")
+	}
+	if len(b.calls("Tasks (test build)")) != 1 {
+		t.Error("the row of the test build is not named as one")
+	}
+	info := b.info()
+	b.post(info, "/api/task", object{"key": "a", "title": "t", "project": "web"})
+	b.press()
+	equal(t, "the test server", b.info(), info)
+	b.post(info, "/api/stop", nil)
+	b.wantFree(b.hub.lockWait)
+
+	b.unset(dataVariable)
+	b.data = installed
+	b.press()
+	equal(t, "rows", b.rows(), want)
+	equal(t, "the first server", b.info(), first)
+	if b.read(b.db) != before {
+		t.Error("the test build changed the other store")
 	}
 }
 

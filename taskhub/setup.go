@@ -218,6 +218,10 @@ func isTemporary(binary string) bool {
 }
 
 func (h *hub) setup(ctx context.Context) error {
+	if os.Getenv(dataVariable) != "" {
+		return userError("Setup does not run with " + dataVariable + " set, because the shortcut would then open this test build. " +
+			"Use: taskhub open")
+	}
 	if err := needAgterm(); err != nil {
 		return err
 	}

@@ -159,14 +159,14 @@ Helpers for [agterm](https://github.com/umputun/agterm): review a plan, a docume
 | [`handoff`](plugins/agterm/skills/handoff/SKILL.md) | Sends a plan from `docs/plans/` to a fresh agterm session on Claude or Codex. Explicit-only: `/agterm:handoff [plan-file]`. |
 | [`spawn-session`](plugins/agterm/skills/spawn-session/SKILL.md) | Sends an arbitrary task to a fresh agterm session on Claude or Codex. Also triggers from natural language ("spawn a new session for this"). |
 | [`sidebar-panel`](plugins/agterm/skills/sidebar-panel/SKILL.md) | Docks a panel at the bottom of the sidebar in every open window: an inbox of pushed branches with their CI state, above the usage limits. See [Sidebar panel](#sidebar-panel). Explicit-only: `/agterm:sidebar-panel`, so its description costs no context. |
-| [`tasks`](plugins/agterm/skills/tasks/SKILL.md) | Sets up and opens a list of all your tasks in a sidebar row of its own, with a shortcut. See [Tasks](#tasks). Explicit-only: `/agterm:tasks`. |
+| [`tasks`](plugins/agterm/skills/tasks/SKILL.md) | Sets up and opens a list of all your tasks in a sidebar row of its own, with a shortcut. A button on a task starts Claude on it. See [Tasks](#tasks). Explicit-only: `/agterm:tasks`. |
 | [`mailbox-chat`](plugins/agterm/skills/mailbox-chat/SKILL.md) | A live back-and-forth with the agent in the other pane of the split, usually Codex, through agterm's pane mailboxes. Triggers on "ask codex …", "discuss this with codex", "get a second opinion from codex", "chat with claude" and similar. With no Codex beside it, Claude opens the split and starts one. `/planning:review-plan` uses it to have Codex review a plan. See [Mailbox chat](#mailbox-chat) for the one-time setup. |
 
 `handoff` and `spawn-session` open the new session as an agterm companion of the calling session (`agtermctl session new --parent`), so it sits indented under its parent in the sidebar with a purple icon. Claude hand-off sessions start in auto mode, or accept-edits when an org setting turns auto mode off. Hand-off sessions are flagged (`agtermctl session flag on`) so in-flight work shows up in agterm's flagged view.
 
 A Claude session started by `handoff` or `spawn-session` knows which session started it: its prompt ends with a plain "Spawned from Claude session <name>." line (the name comes from `ListAgents`). The line carries no instruction, so the new session messages the parent only when you tell it to. Codex sessions don't get the footer.
 
-A PreToolUse hook ([`approve-overlay`](plugins/agterm/scripts/approve-overlay.sh)) approves the `webrev`, `overlay`, `spawn-session`, `sidebar-panel` and `tasks` skills' own script calls, so they work in auto mode with no permission rule in settings. The hook approves only a single plain call of the plugin's `webrev.py` with `review`, `wait`, `result` or `reply`, of its `overlay.sh` with `html` or `url`, or of its `limits-panel.py` with `setup`, and stays silent for anything else. It also approves exactly `taskhub setup` and `taskhub open`; your `PATH` decides which `taskhub` that is. It also approves `agterm-spawn.sh` and `codex-spawn.sh` called with three or four double-quoted arguments that hold no shell metacharacters. The fourth argument may only be empty or `--model <name>`, because the script types it into the new session's shell. A saved "don't ask again" rule can't do this: the script path holds the plugin version. The handoff scripts still ask, because they start a session that edits without asking. `overlay.sh` only ever runs `agtermctl session overlay open` against `$AGTERM_SESSION_ID`, and fails with a clear message outside agterm or when an overlay is already open. It can't run arbitrary programs; use agterm's own `agterm` skill for that.
+A PreToolUse hook ([`approve-overlay`](plugins/agterm/scripts/approve-overlay.sh)) approves the `webrev`, `overlay`, `spawn-session`, `sidebar-panel` and `tasks` skills' own script calls, so they work in auto mode with no permission rule in settings. The hook approves only a single plain call of the plugin's `webrev.py` with `review`, `wait`, `result` or `reply`, of its `overlay.sh` with `html` or `url`, or of its `limits-panel.py` with `setup`, and stays silent for anything else. It also approves exactly `taskhub setup` and `taskhub open`; your `PATH` decides which `taskhub` that is. The same goes for an agent's reports, `taskhub stage <name>`, `taskhub need` and `taskhub finish`, but only with their text in one quoted heredoc and nothing after it. It also approves `agterm-spawn.sh` and `codex-spawn.sh` called with three or four double-quoted arguments that hold no shell metacharacters. The fourth argument may only be empty or `--model <name>`, because the script types it into the new session's shell. A saved "don't ask again" rule can't do this: the script path holds the plugin version. The handoff scripts still ask, because they start a session that edits without asking. `overlay.sh` only ever runs `agtermctl session overlay open` against `$AGTERM_SESSION_ID`, and fails with a clear message outside agterm or when an overlay is already open. It can't run arbitrary programs; use agterm's own `agterm` skill for that.
 
 A second hook ([`git-info`](plugins/agterm/scripts/git-info.sh)) keeps a line under the session's sidebar row while Claude runs. It updates when Claude starts, after each shell command, and when a turn ends:
 
@@ -245,7 +245,7 @@ The list is a program of its own, `taskhub`, because a plugin install only copie
 go install github.com/parMaster/claude-dlc/taskhub@latest
 ```
 
-The same command updates it. In a checkout, `make install` in [`taskhub/`](taskhub) installs what is there.
+The same command updates it. Update the agterm plugin at the same time, because its hook approves the commands that agents report with. In a checkout, `make install` in [`taskhub/`](taskhub) installs what is there.
 
 `/agterm:tasks` sets up a list of everything you have to do, whether an agent works on it or not. After that, Cmd-Shift-K opens it from any session or window, and goes back when pressed on the list:
 
@@ -266,6 +266,41 @@ web 2
 - **Click a task** to set its state (left, needs me, waiting, done) and to add notes. Cmd-Enter saves a note. Addresses that start with `https://` become links.
 - **Half-written text is kept,** also when the page or agterm closes.
 
+**Start** on a task runs Claude on it, in a background session in the project's folder. The session goes into the agterm workspace that is named after the project; a missing one is created. Claude gets the title and all notes, and runs with your own permission mode.
+
+```
+○ #46  Security alert: bump the yaml parser              [Open]   6m
+       implementing  Changing the three callers of the old parser
+○ #44  Rate limit returns 500 instead of 429   needs me  [Open]  12m
+       The fix changes the error body too. Should old clients keep …
+```
+
+- **The first start in a project asks for its folder,** and suggests the folders of open sessions. Open a task to change the folder later.
+- **The row shows what Claude last reported,** and how long ago. It turns orange when Claude asks something. The opened task shows the question with its answers.
+- **Open shows the session.** You answer there. When the session is closed, the button turns back into Start.
+- **When Claude is finished,** the task moves to "done" and keeps the result.
+
+Claude reports with three commands, which work only in a session that the list started:
+
+| Command | State of the task |
+|---|---|
+| `taskhub stage <name>`: analyzing, planning, implementing, reviewing, finalizing | left |
+| `taskhub stage waiting`: something outside holds it up | waiting |
+| `taskhub need`: a question. Lines at its end that start with `- ` are answers, and `* ` marks the recommended one | needs me |
+| `taskhub finish`: the result | done |
+
+The text goes in through a quoted heredoc:
+
+```
+taskhub need <<'REPORT'
+Should old clients keep the old body?
+* Keep it and add the new field
+- Switch everyone to the new body
+REPORT
+```
+
+A report approves nothing: a push or a merge still asks you as usual.
+
 ```
 shortcut ─▶ taskhub open ──▶ starts the server if needed ─▶ shows the row
                                                              │
@@ -284,6 +319,8 @@ Setup adds two lines, and a rerun changes nothing that is already right:
 To remove the list, delete both lines and close its row. The server runs until you log out or run `pkill -f "taskhub serve"`. Deleting the folder deletes your tasks. Needs agterm 0.50+.
 
 Both lines hold the full path of `taskhub`, because agterm has a `PATH` of its own. If you move the binary, run `/agterm:tasks` again.
+
+To try a change to `taskhub`, run `make try` in `taskhub/` from an agterm session. It builds the checkout and opens it as "Tasks (test build)" next to your real list. The test build has a store, a server and a row of its own, in `${XDG_STATE_HOME:-~/.local/state}/claude-dlc/tasks-try/`. Sessions it starts report to that store, and load the agterm plugin of the checkout. Delete that folder to start over. The variable `TASKHUB_DATA` is what names another store folder; `taskhub setup` refuses to run with it.
 
 #### Mailbox chat
 
@@ -378,7 +415,7 @@ The rules cover plan-first workflow, git hygiene, tests and lint before commit, 
 Keeps Claude's Bash calls small and readable. It does four things:
 
 - **One command per call.** With auto mode off, every Bash call that isn't on the allowlist asks for permission. Claude often glues several commands into one call, and no allow rule can match that. `block-chained` makes Claude send one command per call, so your allow rules match. It does nothing in auto mode.
-- **Quoted paths.** `block-escaped-space` makes Claude put the path in double quotes to avoid asking permissions to run backslash-escaped space, like `Application\ Support`.
+- **Quoted paths.** `block-escaped-space` makes Claude put the path in double quotes, because a backslash-escaped space, like `Application\ Support`, always asks for permission.
 - **Edits as diffs.** Claude sometimes edits files through a python heredoc or `sed -i`. To approve that, you have to decode a script to find the one line it changes. `block-inline-edit` sends Claude to the Edit tool instead, so you see a diff. It runs in every mode, auto mode too, so the transcript shows readable diffs.
 - **Short temp paths.** Claude Code tells Claude to save temp output in a session scratchpad, like `/private/tmp/claude-501/-Users-me-repo/<session-id>/scratchpad/e2e.out`. That path is wider than the screen. `session-start` sends Claude to `tmp/` at the repo root instead, so you read `make test > tmp/e2e.out 2>&1`. `block-scratchpad` catches a drift back. Setup adds `tmp/` to your global gitignore. Claude is told never to mention `tmp/` or offer to delete it.
 

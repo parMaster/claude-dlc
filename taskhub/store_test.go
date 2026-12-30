@@ -180,6 +180,46 @@ func TestAStoreOfThePrototypeOpens(t *testing.T) {
 	equal(t, "drafts", snap.Drafts, map[string]string{"new": "half a ta", "note:2": "half a no"})
 	equal(t, "the next number", b.add(st, "k4"), 4)
 	equal(t, "a key of the prototype", b.add(st, "k1"), 1)
+	equal(t, "the version", b.version(), len(migrations()))
+}
+
+func (b *sandbox) version() int {
+	b.Helper()
+	db, err := sql.Open("sqlite3", "file:"+b.db)
+	b.ok(err)
+	defer func() { _ = db.Close() }()
+	var version int
+	b.ok(db.QueryRowContext(b.Context(), "PRAGMA user_version").Scan(&version))
+	return version
+}
+
+// schema returns how the tables of the store were made, without the layout of the statements.
+func (b *sandbox) schema() []string {
+	b.Helper()
+	db, err := sql.Open("sqlite3", "file:"+b.db)
+	b.ok(err)
+	defer func() { _ = db.Close() }()
+	found, err := db.QueryContext(b.Context(), "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name")
+	b.ok(err)
+	defer func() { _ = found.Close() }()
+	var made []string
+	for found.Next() {
+		var statement string
+		b.ok(found.Scan(&statement))
+		made = append(made, strings.Join(strings.Fields(statement), " "))
+	}
+	b.ok(found.Err())
+	return made
+}
+
+func TestTheFirstMigrationIsAsReleased(t *testing.T) {
+	b := newSandbox(t)
+	b.write(b.db, b.read(filepath.Join("testdata", "prototype.db")))
+	equal(t, "the version of the fixture", b.version(), 1)
+	released := b.schema()
+	b.ok(os.Remove(b.db))
+	b.store(migrations()[:1])
+	equal(t, "schema", b.schema(), released)
 }
 
 func TestADeletedStoreIsNotWrittenTo(t *testing.T) {

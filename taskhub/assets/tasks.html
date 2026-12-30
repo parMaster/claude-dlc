@@ -57,6 +57,25 @@ textarea:focus { border-color: var(--accent); }
 .offline { margin-top: 10px; font-size: 13px; color: var(--needs); }
 [hidden] { display: none !important; }
 .empty { margin-top: 40px; color: var(--muted); }
+.row { grid-template-columns: 22px 46px 1fr auto 84px auto; }
+.mid { min-width: 0; } .mid .t { display: block; }
+.said { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; color: var(--muted); }
+.said b { margin-right: 1em; font-weight: 400; color: var(--accent); }
+.needs .said, .needs .said b { color: var(--needs); }
+.go { justify-self: end; padding: 1px 10px; border: 1px solid var(--rule); border-radius: 4px; background: none; color: var(--muted); font: 12px/1.7 var(--mono); cursor: pointer; }
+.go:hover { border-color: var(--accent); color: var(--fg); }
+.go.start { opacity: 0; } .row:hover .go.start, .row.open .go.start, .go.start:focus-visible { opacity: 1; }
+.needs .go { border-color: var(--needs); color: var(--needs); }
+.card { margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); }
+.card.ask { border-color: var(--needs); } .card.result { border-color: var(--done); }
+.card .head { font-size: 12px; color: var(--muted); } .card.ask .head { color: var(--needs); } .card.result .head { color: var(--done); }
+.card p { margin: 4px 0; color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.card ul { margin: 6px 0 8px; padding: 0; list-style: none; } .card li { padding: 1px 0; } .card li::before { content: '○ '; color: var(--faint); }
+.card li.rec::before { content: '● '; color: var(--needs); } .card li span { margin-left: 8px; font-size: 12px; color: var(--needs); }
+.folder { display: flex; gap: 8px; margin: 8px 0; } .folder input { flex: 1; min-width: 0; padding: 5px 10px; border: 1px solid var(--rule); border-radius: 4px; outline: 0; background: var(--bg); color: var(--fg); font: inherit; }
+.folder input:focus { border-color: var(--accent); } .picks { display: flex; flex-wrap: wrap; gap: 6px; }
+.lives { margin: 0 0 10px; font-size: 12px; color: var(--faint); }
+.lives button { margin-left: 8px; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; text-decoration: underline; cursor: pointer; }
 .toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); padding: 7px 14px; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); font-size: 13px; }
 .toast button { margin-left: 12px; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
 </style>
@@ -214,6 +233,78 @@ const place = (parent, wanted) => {
   }
 };
 
+// --- agents
+
+// An action on a session goes past the queue of writes, because agterm may take a while and typing must not wait for it.
+const act = async (path, body) => {
+  try { await call(path, body); } catch (e) {
+    if (e.status !== 400 && e.status !== 409) { failed(e); return false; }
+    // refresh first: a closed session turns Open back into Start
+    await refresh(); toast(e.message);
+    return false;
+  }
+  await refresh();
+  return true;
+};
+const under = new Set();
+const once = async (t, run) => { if (under.has(t.id)) return; under.add(t.id); try { await run(); } finally { under.delete(t.id); } };
+const openSession = (t) => once(t, () => act('/api/open', {task: t.id}));
+const startAgent = (t) => data.folders[t.project] ? once(t, () => act('/api/start', {task: t.id})) : askFolder(t, true);
+
+// the folder fields that are open, by task; what is typed there stays when the task is closed and opened again
+const asking = new Map();
+const askFolder = async (t, starts) => {
+  const ask = {starts, text: starts ? '' : data.folders[t.project], picks: el('div', 'picks')};
+  asking.set(t.id, ask); openId = t.id; draw();
+  const field = $('list').querySelector('.folder input'); if (field) field.focus();
+  try {
+    const found = (await call('/api/suggestions?project=' + encodeURIComponent(t.project))).folders;
+    ask.picks.append(...found.map((path) => btn('act', path, () => { ask.field.value = ask.text = path; ask.field.focus(); })));
+  } catch { /* the field works without suggestions */ }
+};
+const folderForm = (t, ask) => {
+  const card = el('div', 'card'), form = el('form', 'folder'), field = ask.field = el('input'), go = el('button', 'act', ask.starts ? 'Start' : 'Save');
+  field.placeholder = '~/path/to/' + t.project; field.value = ask.text; field.autocomplete = 'off'; field.spellcheck = false;
+  field.oninput = () => { ask.text = field.value; };
+  form.append(field, go, btn('act', 'Cancel', () => { asking.delete(t.id); draw(); }));
+  form.onsubmit = (e) => {
+    e.preventDefault(); if (!field.value.trim()) return;
+    once(t, async () => {
+      if (!await act('/api/folder', {project: t.project, folder: field.value})) return;
+      asking.delete(t.id); draw();
+      if (ask.starts) await act('/api/start', {task: t.id});
+    });
+  };
+  card.append(el('div', 'head', 'Where is the project "' + t.project + '"?' + (ask.starts ? ' Asked once.' : '')), form, ask.picks);
+  return card;
+};
+const folderLine = (t, folder) => { const line = el('div', 'lives', folder); line.append(btn('', 'change', () => askFolder(t, false))); return line; };
+
+const asks = (t) => t.state === 'needs' && t.agent && t.agent.last && t.agent.last.kind === 'need';
+const askCard = (t) => {
+  const r = t.agent.last, card = el('div', 'card ask'), head = el('div', 'head', t.agent.name[0].toUpperCase() + t.agent.name.slice(1) + ' asks, '), time = el('span');
+  time.dataset.at = r.created; head.append(time);
+  const text = el('p'); text.append(linked(r.text)); card.append(head, text);
+  if (r.answers.length) {
+    const list = el('ul');
+    r.answers.forEach((answer, i) => { const li = el('li', i === r.recommended ? 'rec' : ''); li.append(linked(answer)); if (i === r.recommended) li.append(el('span', '', 'recommended')); list.append(li); });
+    card.append(list);
+  }
+  if (t.agent.open) card.append(btn('act', 'Answer in the session', () => openSession(t)));
+  return card;
+};
+const resultCard = (r) => { const card = el('div', 'card result'), text = el('p'); text.append(linked(r.text)); card.append(el('div', 'head', 'Result'), text); return card; };
+const agentButton = (t) => t.agent && t.agent.open ? btn('go', 'Open', () => openSession(t)) : t.state === 'done' ? el('span') : btn('go start', 'Start', () => startAgent(t));
+const said = (t) => {
+  if (!t.agent || t.state === 'done') return null;
+  const r = t.agent.last, line = el('span', 'said');
+  if (asks(t)) line.append(r.text);
+  else if (r) line.append(el('b', '', r.kind === 'need' ? 'asked' : r.kind === 'finish' ? 'finished' : r.stage), r.text);
+  else if (t.agent.open) line.append(el('b', '', 'starting'), t.agent.name + ', in ' + data.folders[t.project]);
+  else return null;
+  return line;
+};
+
 const detail = (t) => {
   const name = 'note:' + t.id;
   const d = reuse('detail:' + t.id, '', () => {
@@ -221,22 +312,35 @@ const detail = (t) => {
     a.placeholder = 'Add a note'; a.value = drafts[name] || '';
     a.oninput = () => typed(name, a.value);
     a.onkeydown = (e) => { if (e.key === 'Enter' && e.metaKey && !e.isComposing && a.value.trim()) { e.preventDefault(); submit(name, a, '/api/note', {task: t.id, text: a.value}); } };
-    box.append(el('div', 'states'), el('div', 'notes'), a, el('div', 'hint', '⌘Enter saves the note. A half-written note is kept.'));
+    box.append(el('div', 'states'), el('div'), el('div'), el('div', 'notes'), a, el('div', 'hint', '⌘Enter saves the note. A half-written note is kept.'));
     return box;
   });
-  const [states, notes] = d.children;
+  const [states, folder, cards, notes] = d.children;
   if (states.dataset.state !== t.state) {
     states.dataset.state = t.state;
     states.replaceChildren(...Object.entries(STATES).map(([k, text]) => btn(t.state === k ? 'on' : '', text, () => set(t, k))));
+  }
+  // each part is made again only when it changes, so a redraw leaves the folder field and a selection alone
+  const ask = asking.get(t.id), path = data.folders[t.project];
+  if (folder.ask !== ask || folder.path !== path) {
+    const same = ask && folder.ask === ask;
+    Object.assign(folder, {ask, path});
+    if (!same) folder.replaceChildren(...(ask ? [folderForm(t, ask)] : path ? [folderLine(t, path)] : []));
+  }
+  const sign = JSON.stringify([t.agent, asks(t)]);
+  if (cards.dataset.sign !== sign) {
+    cards.dataset.sign = sign;
+    cards.replaceChildren(...(asks(t) ? [askCard(t)] : []), ...(t.agent && t.agent.result ? [resultCard(t.agent.result)] : []));
   }
   for (const n of t.notes.slice(notes.children.length)) { const p = el('div', 'note'), time = el('time'); time.dataset.at = n.created; p.append(time, linked(n.text)); notes.append(p); }
   return d;
 };
 const row = (t) => {
-  const r = reuse('row:' + t.id, JSON.stringify([t.state, t.title, t.changed]), () => {
+  const r = reuse('row:' + t.id, JSON.stringify([t.state, t.title, t.changed, t.agent]), () => {
     const r = el('div'), time = el('span', 'age'); r.tabIndex = 0; time.dataset.at = t.changed;
     const box = btn('box', '', () => set(t, t.state === 'done' ? 'left' : 'done')); box.title = t.state === 'done' ? 'Reopen' : 'Done';
-    r.append(box, el('span', 'num', '#' + t.id), el('span', 't', t.title), el('span', 'tag', t.state === 'needs' || t.state === 'waiting' ? STATES[t.state] : ''), time);
+    const mid = el('span', 'mid'), line = said(t); mid.append(el('span', 't', t.title)); if (line) mid.append(line);
+    r.append(box, el('span', 'num', '#' + t.id), mid, el('span', 'tag', t.state === 'needs' || t.state === 'waiting' ? STATES[t.state] : ''), agentButton(t), time);
     r.onclick = () => { openId = openId === t.id ? null : t.id; draw(); };
     r.onkeydown = (e) => { if (e.key === 'Enter' && e.target === r) r.click(); };
     return r;
@@ -291,10 +395,10 @@ const start = () => {
   $('new').value = drafts.new || '';
   focusField();
 };
-// where typing goes when the page gets the focus: the note being written, else the input
+// where typing goes when the page gets the focus: the note or the folder being written, else the input
 let last = null;
 addEventListener('focusin', (e) => { last = e.target; });
-const focusField = () => { (last && last.isConnected && last.tagName === 'TEXTAREA' && last.value ? last : $('new')).focus(); };
+const focusField = () => { (last && last.isConnected && last.matches('textarea, .folder input') && last.value ? last : $('new')).focus(); };
 addEventListener('focus', focusField);
 
 // a page that agterm brought back has a used code; it stays blank for a moment, because its row is replaced

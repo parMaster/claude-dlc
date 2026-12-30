@@ -21,6 +21,9 @@ const (
 	installLine = "go install github.com/parMaster/claude-dlc/taskhub@latest"
 	exitUsage   = 2
 
+	// This variable names another store folder, which gets a server and a row of its own.
+	dataVariable = "TASKHUB_DATA"
+
 	// Only the user can read the store.
 	privateUmask = 0o077
 	privateFile  = 0o600
@@ -34,7 +37,16 @@ const usage = `Tasks: a list of everything you have to do, as a page in a sideba
   taskhub launched   agterm's app.launched hook: start the server, replace the row agterm restored
   taskhub serve      the server itself, started by the commands above
 
-  <data>/tasks.db      the store: tasks, notes and half-written text
+An agent that the list started reports on its task with these. The text comes in through a quoted heredoc:
+
+  taskhub stage <name>   what it is doing: analyzing, planning, implementing, reviewing, finalizing or waiting
+  taskhub need           a question to the user, with an answer per line at the end: "- " or, if recommended, "* "
+  taskhub finish         the task is done, with this result
+
+  taskhub agent <start number>   the command of a session that the list opens; it becomes the agent
+
+  <data> is $TASKHUB_DATA if that is set, for a test build with a list of its own.
+  <data>/tasks.db     the store: tasks, notes and half-written text
   <data>/server.json   port and secret of the running server
   <data>/server.lock   held by the running server; the system frees it when the process dies
   <data>/server.log    why the last server did not start
@@ -50,6 +62,7 @@ func (e userError) Error() string { return string(e) }
 
 // hub is what the commands work with; tests replace parts of it.
 type hub struct {
+	in  io.Reader
 	out io.Writer
 	// binary is the path of this program
 	binary func() (string, error)
@@ -59,11 +72,13 @@ type hub struct {
 	codeLife time.Duration
 	// lockWait gives a replaced server a moment to let go of the lock
 	lockWait time.Duration
+	// umask is the user's own, for the agent
+	umask int
 }
 
-func newHub(out io.Writer) *hub {
+func newHub(in io.Reader, out io.Writer) *hub {
 	const codeLife, lockWait = 30 * time.Second, 5 * time.Second
-	return &hub{out: out, binary: os.Executable, codeVersion: fingerprint, codeLife: codeLife, lockWait: lockWait}
+	return &hub{in: in, out: out, binary: os.Executable, codeVersion: fingerprint, codeLife: codeLife, lockWait: lockWait}
 }
 
 // say tells the user something on standard output.
@@ -72,7 +87,7 @@ func (h *hub) say(parts ...any) { _, _ = fmt.Fprintln(h.out, parts...) }
 // command returns what a name stands for, or nil.
 // The plugin and agterm call commands by name and update separately, so a name never goes away.
 func (h *hub) command(name string) func(context.Context) error {
-	switch name {
+	switch name { // those with arguments are in withArguments
 	case "setup":
 		return h.setup
 	case "open":
@@ -85,19 +100,40 @@ func (h *hub) command(name string) func(context.Context) error {
 	return nil
 }
 
-func (h *hub) run(ctx context.Context, args []string, stderr io.Writer) int {
-	if len(args) != 1 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
-		version := "unknown"
-		if info, ok := debug.ReadBuildInfo(); ok {
-			version = info.Main.Version
-		}
-		_, _ = fmt.Fprintf(stderr, usage, version, installLine)
-		return exitUsage
+// withArguments returns what a command that checks its own arguments stands for, or nil.
+func (h *hub) withArguments(name string, args []string) func(context.Context) error {
+	switch name {
+	case kindStage, kindNeed, kindFinish:
+		return func(ctx context.Context) error { return h.report(ctx, name, args) }
+	case "agent":
+		return func(ctx context.Context) error { return h.agent(ctx, args) }
 	}
-	command := h.command(args[0])
+	return nil
+}
+
+func showUsage(stderr io.Writer) int {
+	version := "unknown"
+	if info, ok := debug.ReadBuildInfo(); ok {
+		version = info.Main.Version
+	}
+	_, _ = fmt.Fprintf(stderr, usage, version, installLine)
+	return exitUsage
+}
+
+func (h *hub) run(ctx context.Context, args []string, stderr io.Writer) int {
+	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
+		return showUsage(stderr)
+	}
+	command := h.withArguments(args[0], args[1:])
 	if command == nil {
-		_, _ = fmt.Fprintf(stderr, "This taskhub has no command %q. Update it: %s\n", args[0], installLine)
-		return exitUsage
+		command = h.command(args[0])
+		if command == nil {
+			_, _ = fmt.Fprintf(stderr, "This taskhub has no command %q. Update it: %s\n", args[0], installLine)
+			return exitUsage
+		}
+		if len(args) > 1 {
+			return showUsage(stderr)
+		}
 	}
 	err := command(ctx)
 	if err == nil {
@@ -129,6 +165,9 @@ func fingerprint(binary string) (string, error) {
 }
 
 func dataDir() string {
+	if data := os.Getenv(dataVariable); data != "" {
+		return data
+	}
 	state := os.Getenv("XDG_STATE_HOME")
 	if state == "" {
 		state = filepath.Join(os.Getenv("HOME"), ".local", "state")
@@ -137,12 +176,14 @@ func dataDir() string {
 }
 
 func isDir(path string) bool {
-	info, err := os.Stat(path)
+	info, err := os.Stat(path) //nolint:gosec // the user's own folders
 	return err == nil && info.IsDir()
 }
 
 func main() {
 	// the SQLite driver creates its side files with the umask, not with the mode of the store
-	syscall.Umask(privateUmask)
-	os.Exit(newHub(os.Stdout).run(context.Background(), os.Args[1:], os.Stderr))
+	old := syscall.Umask(privateUmask)
+	h := newHub(os.Stdin, os.Stdout)
+	h.umask = old
+	os.Exit(h.run(context.Background(), os.Args[1:], os.Stderr))
 }

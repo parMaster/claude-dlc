@@ -47,6 +47,17 @@ const (
 	codeBytes   = 18
 )
 
+// listPath is the page's path. Another store has one of its own, so two lists never take each other's row for a stale one.
+func listPath() string {
+	data := os.Getenv(dataVariable)
+	if data == "" {
+		return pagePath
+	}
+	const enough = 4
+	digest := sha256.Sum256([]byte(data))
+	return pagePath + "-" + hex.EncodeToString(digest[:enough])
+}
+
 //go:embed assets/tasks.html
 var page []byte
 
@@ -151,17 +162,21 @@ func (i serverInfo) url(path string) string {
 }
 
 type server struct {
-	listen   net.Listener
-	store    *store
-	http     *http.Server
-	stopped  chan struct{}
-	codes    map[string]time.Time
-	version  string
-	policy   string
+	listen  net.Listener
+	store   *store
+	http    *http.Server
+	stopped chan struct{}
+	codes   map[string]time.Time
+	version string
+	policy  string
+	// binary is the program that a new session runs
+	binary   string
 	info     serverInfo
 	codeLife time.Duration
 	stopOnce sync.Once
 	mu       sync.Mutex
+	// starting is held while a session opens, so the next start sees it
+	starting sync.Mutex
 }
 
 func token(size int) string {
@@ -254,7 +269,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	if r.Method == http.MethodGet && r.URL.Path == pagePath {
+	if r.Method == http.MethodGet && r.URL.Path == listPath() {
 		send(w, http.StatusOK, "text/html; charset=utf-8", page)
 		return
 	}
@@ -366,21 +381,27 @@ func (s *server) read(r *http.Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		for project, folder := range snap.Folders {
+			snap.Folders[project] = fromHome(folder)
+		}
 		digest := sha256.Sum256(data)
 		mark := hex.EncodeToString(digest[:])
 		if slices.Equal(r.URL.Query()["have"], []string{mark}) {
 			return object{"mark": mark}, nil
 		}
-		return object{"mark": mark, "tasks": snap.Tasks, "drafts": snap.Drafts, "project": snap.Project}, nil
+		return object{"mark": mark, "tasks": snap.Tasks, "drafts": snap.Drafts, "folders": snap.Folders, "project": snap.Project}, nil
+	case "/api/suggestions":
+		found, err := suggestions(r.Context(), r.URL.Query().Get("project"))
+		return object{"folders": found}, err
 	}
 	return nil, refusal{"no such address", http.StatusNotFound}
 }
 
 func (s *server) write(r *http.Request) (any, error) {
 	var body struct {
-		Text                             *string
-		Key, Title, Project, State, Name string
-		Task                             int64
+		Text                                     *string
+		Key, Title, Project, State, Name, Folder string
+		Task                                     int64
 	}
 	if err := readBody(r, &body); err != nil {
 		return nil, err
@@ -401,6 +422,12 @@ func (s *server) write(r *http.Request) (any, error) {
 		return object{}, s.store.setState(ctx, body.Task, body.State)
 	case "/api/draft":
 		return object{}, s.store.saveDraft(ctx, body.Name, body.Text)
+	case "/api/folder":
+		return object{}, s.setFolder(ctx, body.Project, body.Folder)
+	case "/api/start":
+		return object{}, s.startTask(ctx, body.Task)
+	case "/api/open":
+		return object{}, s.openTask(ctx, body.Task)
 	case "/api/code":
 		return object{"code": s.newCode()}, nil
 	case "/api/stop":
@@ -439,6 +466,7 @@ func (h *hub) serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	s.binary = binary
 	if err := writeJSON(serverFile, s.info); err != nil {
 		return err
 	}
@@ -546,8 +574,12 @@ func startServer(ctx context.Context, binary string, old serverInfo) (serverInfo
 }
 
 // serverEnv leaves out the session's variables: a daemon that keeps them would act as that session later.
+// Only what leads to the right agterm stays.
 func serverEnv() []string {
 	return slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		if name, _, _ := strings.Cut(entry, "="); name == "AGTERM_SOCKET" || name == "AGTERMCTL" {
+			return false
+		}
 		return strings.HasPrefix(entry, "AGTERM") || strings.HasPrefix(entry, "AGT_") || strings.HasPrefix(entry, "ZMX_")
 	})
 }

@@ -1091,6 +1091,85 @@ rm -rf ~" \
   assert_eq "no decision: $cmd" "" "$(approve "$cmd")"
 done
 
+for cmd in \
+  "taskhub stage implementing <<'REPORT'
+Changing the three callers; it isn't \$(hard) && \`quick\` | > done
+REPORT" \
+  "taskhub stage anything <<'REPORT'
+taskhub checks the name
+REPORT" \
+  "taskhub need <<'REPORT'
+Should old clients keep the old body?
+* Keep it
+- Switch everyone
+  REPORT
+REPORT" \
+  "taskhub finish <<'END'
+All done.
+
+It works.
+END"; do
+  assert_contains "allows: $cmd" '"permissionDecision": "allow"' "$(approve "$cmd")"
+done
+
+for cmd in \
+  "taskhub agent 5" \
+  "taskhub agent <<'REPORT'
+5
+REPORT" \
+  "taskhub stage implementing" \
+  "taskhub stage <<'REPORT'
+x
+REPORT" \
+  "taskhub stage implementing now <<'REPORT'
+x
+REPORT" \
+  "taskhub stage Implementing <<'REPORT'
+x
+REPORT" \
+  "taskhub need 'question' <<'REPORT'
+x
+REPORT" \
+  "taskhub finish --x <<'REPORT'
+x
+REPORT" \
+  "taskhub finish <<REPORT
+\$(whoami)
+REPORT" \
+  "taskhub finish <<\"REPORT\"
+x
+REPORT" \
+  "taskhub finish <<'REPORT' > /tmp/x
+x
+REPORT" \
+  "taskhub finish <<'REPORT' | sh
+x
+REPORT" \
+  "taskhub finish <<'REPORT'; rm -rf ~
+x
+REPORT" \
+  "taskhub finish <<'REPORT'
+x
+REPORT
+rm -rf ~" \
+  "taskhub finish <<'REPORT'
+x
+REPORT
+rm -rf ~
+REPORT" \
+  "taskhub finish <<'REPORT'
+x" \
+  "taskhub finish <<'REPORT'
+REPORT" \
+  "TASKHUB_DATA=/tmp/x taskhub finish <<'REPORT'
+x
+REPORT" \
+  "/tmp/evil/taskhub finish <<'REPORT'
+x
+REPORT"; do
+  assert_eq "no decision: $cmd" "" "$(approve "$cmd")"
+done
+
 MAILBOX="$AGTERM_PLUGIN_ROOT/scripts/mailbox-chat.py"
 SAY="python3 \"\${CLAUDE_PLUGIN_ROOT}/scripts/mailbox-chat.py\" say --stdin"
 for cmd in \

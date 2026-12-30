@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -17,6 +18,11 @@ import (
 const (
 	firstProject = "general"
 	busyTimeout  = 10 * time.Second
+
+	// A start that opened no session in this time is lost.
+	claimLife = 30 * time.Second
+
+	errNoTask = userError("This session has no task. Only a session that the task list started can report.")
 )
 
 var draftName = regexp.MustCompile(`^(?:new|note:\d{1,15})$`)
@@ -35,6 +41,20 @@ func migrations() [][]string {
 			`CREATE INDEX notes_task ON notes(task)`,
 			`CREATE TABLE drafts (name TEXT PRIMARY KEY, text TEXT NOT NULL)`,
 		},
+		{
+			`CREATE TABLE projects (name TEXT PRIMARY KEY, folder TEXT NOT NULL)`,
+			// session is empty until agterm opened one, pane until the agent runs in it
+			`CREATE TABLE starts (
+             id INTEGER PRIMARY KEY AUTOINCREMENT, task INTEGER NOT NULL REFERENCES tasks(id), agent TEXT NOT NULL,
+             session TEXT NOT NULL DEFAULT '', pane TEXT NOT NULL DEFAULT '', created REAL NOT NULL, used REAL, ended REAL)`,
+			`CREATE INDEX starts_task ON starts(task)`,
+			// answers is a JSON list; recommended is the place in it, or -1
+			`CREATE TABLE reports (
+             id INTEGER PRIMARY KEY AUTOINCREMENT, task INTEGER NOT NULL REFERENCES tasks(id),
+             start INTEGER NOT NULL REFERENCES starts(id), kind TEXT NOT NULL, stage TEXT NOT NULL, text TEXT NOT NULL,
+             answers TEXT NOT NULL, recommended INTEGER NOT NULL, created REAL NOT NULL)`,
+			`CREATE INDEX reports_task ON reports(task)`,
+		},
 	}
 }
 
@@ -49,7 +69,53 @@ type note struct {
 	Created float64 `json:"created"`
 }
 
+// The kinds of report, each named like its command, and the one stage that changes the state.
+const (
+	kindStage    = "stage"
+	kindNeed     = "need"
+	kindFinish   = "finish"
+	stageWaiting = "waiting"
+)
+
+// report is what an agent said about its task.
+type report struct {
+	Kind string `json:"kind"`
+	// Stage is the name of the stage, for a stage only
+	Stage   string   `json:"stage"`
+	Text    string   `json:"text"`
+	Answers []string `json:"answers"`
+	// Recommended is the place of the recommended answer, or -1
+	Recommended int     `json:"recommended"`
+	Created     float64 `json:"created"`
+}
+
+// state is the state that a report gives its task.
+func (r *report) state() string {
+	switch {
+	case r.Kind == kindNeed:
+		return "needs"
+	case r.Kind == kindFinish:
+		return "done"
+	case r.Stage == stageWaiting:
+		return stageWaiting
+	}
+	return "left"
+}
+
+// agent is what the page shows of the newest session of a task.
+type agent struct {
+	// Last is the last report, unless the session is newer
+	Last   *report `json:"last"`
+	Result *report `json:"result"`
+	Name   string  `json:"name"`
+	// Open says that there is a session to show, as far as the store knows
+	Open    bool `json:"open"`
+	started float64
+}
+
 type task struct {
+	// Agent is nil when no session was ever opened for the task
+	Agent   *agent  `json:"agent"`
 	Title   string  `json:"title"`
 	Project string  `json:"project"`
 	State   string  `json:"state"`
@@ -60,7 +126,9 @@ type task struct {
 
 // snapshot is everything the page shows, the newest task first. The page needs [] for an empty list, not null.
 type snapshot struct {
-	Drafts  map[string]string `json:"drafts"`
+	Drafts map[string]string `json:"drafts"`
+	// Folders holds the folder of each project that has one
+	Folders map[string]string `json:"folders"`
 	Project string            `json:"project"`
 	Tasks   []*task           `json:"tasks"`
 }
@@ -263,7 +331,7 @@ func (s *store) snapshot(ctx context.Context) (*snapshot, error) {
 	}
 	defer rollback(tx)
 
-	snap := &snapshot{Tasks: []*task{}, Drafts: map[string]string{}, Project: firstProject}
+	snap := &snapshot{Tasks: []*task{}, Drafts: map[string]string{}, Folders: map[string]string{}, Project: firstProject}
 	byID := map[int64]*task{}
 	err = each(ctx, tx, "SELECT id, title, project, state, changed FROM tasks ORDER BY id DESC", func(rows *sql.Rows) error {
 		t := &task{Notes: []note{}}
@@ -290,19 +358,216 @@ func (s *store) snapshot(ctx context.Context) (*snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = each(ctx, tx, "SELECT name, text FROM drafts", func(rows *sql.Rows) error {
-		var name, text string
-		if err := rows.Scan(&name, &text); err != nil {
-			return err
-		}
-		snap.Drafts[name] = text
-		return nil
-	})
-	if err != nil {
+	if err := addAgents(ctx, tx, byID); err != nil {
 		return nil, err
+	}
+	for query, into := range map[string]map[string]string{
+		"SELECT name, text FROM drafts":     snap.Drafts,
+		"SELECT name, folder FROM projects": snap.Folders,
+	} {
+		err = each(ctx, tx, query, func(rows *sql.Rows) error {
+			var name, text string
+			if err := rows.Scan(&name, &text); err != nil {
+				return err
+			}
+			into[name] = text
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
 	}
 	if len(snap.Tasks) > 0 {
 		snap.Project = snap.Tasks[0].Project
 	}
 	return snap, nil
+}
+
+// addAgents gives each task its newest session, the last report and the last result.
+func addAgents(ctx context.Context, tx *sql.Tx, byID map[int64]*task) error {
+	const starts = "SELECT task, agent, created, ended IS NULL FROM starts WHERE session != '' ORDER BY id"
+	err := each(ctx, tx, starts, func(rows *sql.Rows) error {
+		var owner int64
+		a := &agent{}
+		if err := rows.Scan(&owner, &a.Name, &a.started, &a.Open); err != nil {
+			return err
+		}
+		if t := byID[owner]; t != nil {
+			t.Agent = a
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	// the page needs no more than two reports of a task, so the older ones stay in the store
+	return each(ctx, tx, `SELECT task, kind, stage, text, answers, recommended, created FROM reports
+		WHERE id IN (SELECT max(id) FROM reports GROUP BY task, kind = 'finish') ORDER BY id`, func(rows *sql.Rows) error {
+		var owner int64
+		var answers string
+		r := &report{}
+		if err := rows.Scan(&owner, &r.Kind, &r.Stage, &r.Text, &answers, &r.Recommended, &r.Created); err != nil {
+			return err
+		}
+		if err := json.Unmarshal([]byte(answers), &r.Answers); err != nil {
+			return err
+		}
+		t := byID[owner]
+		if t == nil || t.Agent == nil {
+			return nil
+		}
+		if r.Kind == kindFinish {
+			t.Agent.Result = r
+		}
+		if r.Created >= t.Agent.started {
+			t.Agent.Last = r
+		}
+		return nil
+	})
+}
+
+// setFolder remembers where a project lives.
+func (s *store) setFolder(ctx context.Context, project, folder string) error {
+	if err := trimmed(map[string]*string{"the project's name": &project, "folder": &folder}); err != nil {
+		return err
+	}
+	return s.write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO projects (name, folder) VALUES (?, ?)", project, folder)
+		return err
+	})
+}
+
+// work is what a start needs to know about a task.
+type work struct {
+	project, folder string
+	// session is the newest one that was opened for the task, by the start with that number; "" when there is none
+	session string
+	start   int64
+}
+
+func (s *store) work(ctx context.Context, id int64) (work, error) {
+	var w work
+	err := s.db.QueryRowContext(ctx, `SELECT t.project, coalesce(p.folder, ''), coalesce(s.session, ''), coalesce(s.id, 0) FROM tasks t
+		LEFT JOIN projects p ON p.name = t.project LEFT JOIN starts s ON s.task = t.id AND s.session != ''
+		WHERE t.id = ? ORDER BY s.id DESC LIMIT 1`, id).Scan(&w.project, &w.folder, &w.session, &w.start)
+	if errors.Is(err, sql.ErrNoRows) {
+		return w, badRequestError("no such task")
+	}
+	return w, err
+}
+
+// claimStart returns the number of a new start. One that is still under way, maybe by a server that was replaced, keeps its claim.
+func (s *store) claimStart(ctx context.Context, id int64, name string) (int64, error) {
+	var start int64
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		var pending int
+		err := tx.QueryRowContext(ctx, "SELECT count(*) FROM starts WHERE task = ? AND session = '' AND ended IS NULL AND created > ?",
+			id, now()-claimLife.Seconds()).Scan(&pending)
+		if err != nil {
+			return err
+		}
+		if pending > 0 {
+			return userError(fmt.Sprintf("#%d is being started already.", id))
+		}
+		return tx.QueryRowContext(ctx, "INSERT INTO starts (task, agent, created) VALUES (?, ?, ?) RETURNING id",
+			id, name, now()).Scan(&start)
+	})
+	return start, err
+}
+
+// saveSession records the session that agterm opened for a start; what the agent saved itself stays.
+func (s *store) saveSession(ctx context.Context, start int64, session string) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE starts SET session = ? WHERE id = ? AND session = ''", session, start)
+		return err
+	})
+}
+
+// dropStart ends a start that opened no session. It returns false when its agent runs after all.
+func (s *store) dropStart(ctx context.Context, start int64) (bool, error) {
+	var dropped int64
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, "UPDATE starts SET ended = ? WHERE id = ? AND used IS NULL", now(), start)
+		if err != nil {
+			return err
+		}
+		dropped, err = res.RowsAffected()
+		return err
+	})
+	return dropped > 0, err
+}
+
+// markSession records whether the session of a start is there to be shown.
+func (s *store) markSession(ctx context.Context, start int64, there bool) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		return markSession(ctx, tx, start, there)
+	})
+}
+
+func markSession(ctx context.Context, tx *sql.Tx, start int64, there bool) error {
+	_, err := tx.ExecContext(ctx, "UPDATE starts SET ended = CASE WHEN ? THEN NULL ELSE ? END WHERE id = ?", there, now(), start)
+	return err
+}
+
+// takeStart uses a start number up for the agent in that pane, and returns its task.
+func (s *store) takeStart(ctx context.Context, start int64, session, pane string) (*task, error) {
+	t := &task{}
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		// a newer start of the same task has taken over
+		err := tx.QueryRowContext(ctx, `UPDATE starts SET used = ?, session = ?, pane = ? WHERE id = ? AND used IS NULL AND ended IS NULL
+			AND NOT EXISTS (SELECT 1 FROM starts newer WHERE newer.task = starts.task AND newer.id > starts.id) RETURNING task`,
+			now(), session, pane, start).Scan(&t.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return userError("This start was used already. Press Start on the task again.")
+		}
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRowContext(ctx, "UPDATE tasks SET state = 'left', changed = ? WHERE id = ? RETURNING title, project", now(), t.ID).
+			Scan(&t.Title, &t.Project)
+		if err != nil {
+			return err
+		}
+		notes := fmt.Sprintf("SELECT id, text, created FROM notes WHERE task = %d ORDER BY id", t.ID)
+		return each(ctx, tx, notes, func(rows *sql.Rows) error {
+			var n note
+			if err := rows.Scan(&n.ID, &n.Text, &n.Created); err != nil {
+				return err
+			}
+			t.Notes = append(t.Notes, n)
+			return nil
+		})
+	})
+	return t, err
+}
+
+// addReport saves a report of the agent in that pane, and returns the number of its task.
+func (s *store) addReport(ctx context.Context, session, pane string, r *report) (int64, error) {
+	answers, err := json.Marshal(append([]string{}, r.Answers...))
+	if err != nil {
+		return 0, err
+	}
+	var id, start int64
+	err = s.write(ctx, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `SELECT id, task FROM starts WHERE session = ? AND pane = ? AND used IS NOT NULL
+			ORDER BY id DESC LIMIT 1`, session, pane).Scan(&start, &id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errNoTask
+		}
+		if err != nil {
+			return err
+		}
+		at := now()
+		if _, err := tx.ExecContext(ctx, `INSERT INTO reports (task, start, kind, stage, text, answers, recommended, created)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, start, r.Kind, r.Stage, r.Text, string(answers), r.Recommended, at); err != nil {
+			return err
+		}
+		// a session that was closed and brought back is there again
+		if err := markSession(ctx, tx, start, true); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE tasks SET state = ?, changed = ? WHERE id = ?", r.state(), at, id)
+		return err
+	})
+	return id, err
 }

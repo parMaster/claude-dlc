@@ -4,6 +4,25 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## taskhub 0.2.0 - 2026-12-30
+
+Update the agterm plugin to 4.4.0 together with this. Without it, the commands that agents report with ask for
+permission.
+
+- A Start button on a task runs Claude on it, in a background session in the project's folder and workspace. The first
+  start in a project asks for the folder. Open shows the session, and a closed session can be started again.
+- New commands for the agent: `taskhub stage`, `taskhub need` and `taskhub finish`. The task's row shows the last
+  report and its age, turns orange on a question, and the task keeps the result.
+- `TASKHUB_DATA` names another store folder, with a server and a row of its own. `make try` runs a test build with it.
+- The store moves up to version 2 at the first start. An older `taskhub` can't open it after that.
+
+## agterm 4.4.0 - 2026-12-30
+
+Update `taskhub` to 0.2.0 together with this: `go install github.com/parMaster/claude-dlc/taskhub@latest`.
+
+- The approve hook also approves an agent's reports on its task: `taskhub stage <name>`, `taskhub need` and
+  `taskhub finish`, each with its text in one quoted heredoc.
+
 ## taskhub 0.1.0 - 2026-12-30
 
 - The task list is now one Go binary, in the `taskhub/` folder. It holds the store, the server and the page, and
