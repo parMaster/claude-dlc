@@ -37,7 +37,7 @@ later: router (a small Claude session) decides where your text goes
 | T2 | Task list page in an agterm overlay |
 | T3 | Quick capture, with or without an agent; notes, done, reopen |
 | T4 | Start an agent session from a task |
-| T5 | Report commands: `stage`, `plan`, `need`, `finish` |
+| T5 | Report commands: `stage`, `need`, `finish` |
 | T6 | Notice an agent that stopped, or whose session closed, without a report |
 | T7 | Deliver a reply from the hub to the right agent |
 | T8 | Refuse a stale answer; never lose the user's text |
@@ -56,6 +56,7 @@ later: router (a small Claude session) decides where your text goes
 | T21 | Codex as a task's agent: start, report, notice a stop |
 | T22 | Deliver a reply to Codex, with the stale check |
 | T23 | Move the task list from Python to one Go binary |
+| T24 | Report command `plan`: the steps of a task, and which one it is at |
 
 ## Chunking Decision
 
@@ -63,7 +64,8 @@ Tickets share an iteration when building one alone would mean a stub that the ne
 
 - **T1–T3:** a store without a page shows nothing. A static page can't save a new task, so it would be replaced as soon as capture arrives.
 - **T23:** stands alone, and comes before T4. Every later iteration adds to the server and the store, so each one built in Python first would be written twice.
-- **T4–T6:** report commands have no caller until a session is started with instructions to use them. Without T6, a silent agent looks like a working one, so the list would be wrong.
+- **T4–T5:** report commands have no caller until a session is started with instructions to use them.
+- **T6 and T24:** split off so that real work can run through the hub as early as possible. Until T6, the age of the last report is the only hint that an agent went silent.
 - **T7–T8:** delivery without the stale check would need its message format changed right after.
 - **T21–T22:** a Codex task that can ask but can't hear the answer still sends the user to its session.
 - **T9–T10:** both take a question that the agent asked elsewhere and show it as the same "needs you" card.
@@ -75,14 +77,14 @@ Tickets share an iteration when building one alone would mean a stub that the ne
 Order: the earlier an iteration, the more it helps with losing track. Prompts and reviews (iteration 5) come before the router, because without auto mode the prompts are the most common interruption.
 
 ```
-1 list ──▶ 1b Go port ──▶ 2 agents report ──▶ 3 answer ──▶ 5 prompts and reviews
-                                │                 ├──▶ 4 Codex
-                                │                 ├──▶ 7 tasks outlive sessions
-                                │                 ├──▶ 8 router
-                                └──▶ 6 many repos └──▶ 9 autopilot and extras
+1 list ──▶ 1b Go port ──▶ 2a agents report ──▶ 2b steps and silence ──▶ 3 answer ──▶ 5 prompts and reviews
+                                                       │                   ├──▶ 4 Codex
+                                                       │                   ├──▶ 7 tasks outlive sessions
+                                                       │                   ├──▶ 8 router
+                                                       └──▶ 6 many repos   └──▶ 9 autopilot and extras
 ```
 
-**Stop points.** After 2 there is a barebone hub: the list is true, and answers still happen in the sessions. Use it for about a week before starting 3. If every session still gets opened anyway, find out why first. The epic's Definition of Done needs 1, 1b, 2, 3 and 5, and also 4 if Codex runs tasks of its own. 6–9 are worth building only if daily use asks for them.
+**Real use starts after 2a.** From then on, the rest of this epic is built through the hub itself. If every session still gets opened anyway, find out why before starting 3. The epic's Definition of Done needs 1, 1b, 2a, 2b, 3 and 5, and also 4 if Codex runs tasks of its own. 6–9 are worth building only if daily use asks for them.
 
 ## Rules for every iteration
 
@@ -155,20 +157,21 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
   - agterm starts commands with its own `PATH`, so those lines need the binary's full path.
   - The plugin install only copies files. Decide how the binary gets onto a machine, and what the skill says when it is missing. `go install` works for a module in a subfolder, but its release tags need the folder's name in front.
   - The plugin and the binary now update separately. Decide what happens when their versions don't match.
-- **INVEST notes:** no new feature for the user, so "Valuable" rests on the iterations after it. Keep it a port: new features belong to later iterations. Real use starts after iteration 2, because until then this is a manual to-do list.
+- **INVEST notes:** no new feature for the user, so "Valuable" rests on the iterations after it. Keep it a port: new features belong to later iterations. Real use starts after iteration 2a, because until then this is a manual to-do list.
 
-### Iteration 2: Agents report
-- **Tickets:** T4, T5, T6
+### Iteration 2a: Agents report
+- **Tickets:** T4, T5
 - **Status:** not started
-- **Grouping rationale:** Report commands have no caller until a session starts with instructions to use them. Without noticing silent agents, the list would show stopped work as running.
-- **What you get:** A button starts an agent on a task, in the task's project. Its row shows the stage in one sentence and the current step. The row turns orange when the agent asks something or stops without a report. One click opens the session, and the answer is given there.
+- **Grouping rationale:** Report commands have no caller until a session starts with instructions to use them. Kept as small as possible, because the rest of the epic is built through the hub once this works.
+- **What you get:** A button starts Claude on a task, in the task's project. Its row shows what the agent last said it is doing, and how long ago. The row turns orange when the agent asks something. One click opens the session, and the answer is given there.
 - **Commands:**
   - `stage <name> '<sentence>'`: analyzing, planning, implementing, reviewing, finalizing, or waiting for something outside
-  - `plan <current> '<step>' …`: steps the user can see done, not the agent's own checklist
   - `need '<question>' '<answer>' …`: one answer is marked as recommended
-  - `finish '<result>'`: refuses while the plan has open steps
-- **Done when:** in manual mode, a task goes from start to finish with no prompt caused by the hub, and killing its session turns the row into "needs me".
+  - `finish '<result>'`: the task is done, and the result stays on it
+- **Done when:** in manual mode, a real task from this epic goes from start to finish with no prompt caused by the hub.
 - **Watch for:**
+  - A project is only a name today. Starting an agent needs its folder, so decide where that comes from.
+  - The hub will be changed while it runs real work. A test build needs its own store and server, or it could upgrade the real store and lock out the installed version.
   - The agent never passes a task number. The command finds the task from `AGTERM_SESSION_ID`, `AGTERM_PANE_ID` and the conversation, so a copied placeholder can't hit the wrong task.
   - `approve-overlay.sh` approves exact shapes only. Report text contains quotes and punctuation, so decide on the input form first; `mailbox-chat.py say` uses a quoted heredoc.
   - Closing a row in agterm also closes its companions. Agent sessions must not sit under the list's own row, because `open` replaces that row.
@@ -176,6 +179,16 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
   - Nothing in the store or the commands may assume Claude. Each task records which agent runs it. Only Claude is supported in this iteration.
   - `need` approves nothing. A push, a merge or a public comment still goes through the normal permission flow.
 - **INVEST notes:** needs iteration 1b.
+
+### Iteration 2b: Steps and silence
+- **Tickets:** T6, T24
+- **Status:** not started
+- **Grouping rationale:** Both make the row tell the truth about work in progress: how far it is, and whether it still runs.
+- **What you get:** The row shows "step 3 of 5". It turns orange when an agent stops, or its session closes, without saying that it finished or needs something.
+- **Command:** `plan <current> '<step>' …`: steps the user can see done, not the agent's own checklist. From now on, `finish` refuses while steps are open.
+- **Done when:** killing the session of a running task turns its row into "needs me", and so does an agent that ends its turn without a report.
+- **Watch for:** a turn can end while something still runs in the background, such as tests. That is not silence yet.
+- **INVEST notes:** needs iteration 2a. The first one to be built through the hub.
 
 ### Iteration 3: Answer from the hub
 - **Tickets:** T7, T8
@@ -190,7 +203,7 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
   - `Waiter` holds mail until the turn ends. Reaching a working agent needs a PostToolUse hook as well.
   - Esc fires no Stop event, so after an interrupted turn mail waits until the next turn ends.
   - Take a message and mark it delivered under one write lock, or a retry can deliver it twice.
-- **INVEST notes:** needs iteration 2. The hardest one to get right.
+- **INVEST notes:** needs iteration 2b. The hardest one to get right.
 
 ### Iteration 4: Codex as a task's agent
 - **Tickets:** T21, T22
@@ -229,7 +242,7 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 - **Watch for:**
   - Limit how many agents run at once. Each one costs usage, and in manual mode each one can ask for permission.
   - `inbox.py` already follows CI and wakes the session on red. Read its state; don't add another watcher.
-- **INVEST notes:** needs iteration 2 only, so it can move ahead of 3 when an alert makes it urgent. It is much more comfortable after 5.
+- **INVEST notes:** needs iteration 2b only, so it can move ahead of 3 when an alert makes it urgent. It is much more comfortable after 5.
 
 ### Iteration 7: Tasks outlive sessions
 - **Tickets:** T13, T14
@@ -281,3 +294,4 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 - 2026-12-30: Ground rules changed: the hub is a Go binary in its own folder of this repo, not Python. Iteration 1b (Go port, T23) added before iteration 2. The Python version of iteration 1 is a prototype.
 - 2026-12-30: Iteration 1b (Go port) kicked off for planning.
 - 2026-12-30: Iteration 1b done: the task list is the Go program `taskhub` 0.1.0, and the Python version is deleted.
+- 2026-12-30: Iteration 2 split into 2a (agents report) and 2b (steps and silence), so real work can run through the hub sooner. Iteration 2a kicked off for planning.
