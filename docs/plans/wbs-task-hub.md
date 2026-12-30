@@ -55,12 +55,14 @@ later: router (a small Claude session) decides where your text goes
 | T20 | Tell parallel tasks about each other |
 | T21 | Codex as a task's agent: start, report, notice a stop |
 | T22 | Deliver a reply to Codex, with the stale check |
+| T23 | Move the task list from Python to one Go binary |
 
 ## Chunking Decision
 
 Tickets share an iteration when building one alone would mean a stub that the next one throws away:
 
 - **T1–T3:** a store without a page shows nothing. A static page can't save a new task, so it would be replaced as soon as capture arrives.
+- **T23:** stands alone, and comes before T4. Every later iteration adds to the server and the store, so each one built in Python first would be written twice.
 - **T4–T6:** report commands have no caller until a session is started with instructions to use them. Without T6, a silent agent looks like a working one, so the list would be wrong.
 - **T7–T8:** delivery without the stale check would need its message format changed right after.
 - **T21–T22:** a Codex task that can ask but can't hear the answer still sends the user to its session.
@@ -73,21 +75,21 @@ Tickets share an iteration when building one alone would mean a stub that the ne
 Order: the earlier an iteration, the more it helps with losing track. Prompts and reviews (iteration 5) come before the router, because without auto mode the prompts are the most common interruption.
 
 ```
-1 list ──▶ 2 agents report ──▶ 3 answer ──▶ 5 prompts and reviews
-                 │                 ├──▶ 4 Codex
-                 │                 ├──▶ 7 tasks outlive sessions
-                 │                 ├──▶ 8 router
-                 └──▶ 6 many repos └──▶ 9 autopilot and extras
+1 list ──▶ 1b Go port ──▶ 2 agents report ──▶ 3 answer ──▶ 5 prompts and reviews
+                                │                 ├──▶ 4 Codex
+                                │                 ├──▶ 7 tasks outlive sessions
+                                │                 ├──▶ 8 router
+                                └──▶ 6 many repos └──▶ 9 autopilot and extras
 ```
 
-**Stop points.** After 2 there is a barebone hub: the list is true, and answers still happen in the sessions. Use it for about a week before starting 3. If every session still gets opened anyway, find out why first. The epic's Definition of Done needs 1, 2, 3 and 5, and also 4 if Codex runs tasks of its own. 6–9 are worth building only if daily use asks for them.
+**Stop points.** After 2 there is a barebone hub: the list is true, and answers still happen in the sessions. Use it for about a week before starting 3. If every session still gets opened anyway, find out why first. The epic's Definition of Done needs 1, 1b, 2, 3 and 5, and also 4 if Codex runs tasks of its own. 6–9 are worth building only if daily use asks for them.
 
 ## Rules for every iteration
 
 **Permissions**
 
 - **Everything works with auto mode unavailable.** Test in manual mode with an allowlist. Auto mode may save prompts, but nothing may depend on it.
-- **The hub's own commands never prompt.** The plugin's PreToolUse hook approves them, as it does for `webrev.py` and `mailbox-chat.py`. A saved allow rule can't do it, because the script path holds the plugin version.
+- **The hub's own commands never prompt.** The plugin's PreToolUse hook approves them, as it does for `webrev.py` and `mailbox-chat.py`. The binary's path doesn't change with the plugin version, so a saved allow rule works too.
 - **The hub never answers a permission prompt by itself.** Only the user's click does. This also holds for autopilot.
 
 **Safety**
@@ -104,8 +106,13 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 
 **Code**
 
-- Python standard library only, and it runs on macOS system Python 3.9, like the plugin's other scripts.
-- Each iteration ships with tests in `tests/run.sh`, a version bump, a changelog entry and a README update.
+- **The hub is one Go binary.** It holds the server, the store, the embedded page and the report commands. No new hub code in Python.
+- **It lives in this repo for now,** in a folder of its own with its own `go.mod`. It moves to its own repo once the hub has proved itself, so nothing outside that folder may import from it, and it reads no plugin files at run time.
+- **The plugin stays thin:** skills, and the hooks that approve commands and wake agents.
+- **The other Python scripts stay as they are.** `webrev.py`, `inbox.py` and `mailbox-chat.py` work, so there is no rewrite for its own sake.
+- **SQLite through a pure Go driver,** so the build needs no cgo.
+- **The user decides on languages, new dependencies and where code lives.** A plan asks about them and never assumes.
+- Each iteration ships with tests, a version bump, a changelog entry and a README update. Go code passes `go test ./...` and `golangci-lint run ./...`, and CI runs its tests.
 
 ## What exists already
 
@@ -118,8 +125,8 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 | Questions pinned to a document | `webrev.py` |
 | Follow CI and wake the session on red | `inbox.py` |
 | Page style and markdown rendering | `assets/shared.css`, `assets/shared.js` |
-
-There is no local web server in the plugin yet. The current pages are files that the overlay opens.
+| Task store, server and page, as a Python prototype | `tasks.py`, `assets/tasks.html` |
+| Lines in `hooks.conf` and `keymap.conf` | `agterm_conf.py` |
 
 ## Iterations
 
@@ -135,6 +142,22 @@ There is no local web server in the plugin yet. The current pages are files that
   - Decide who starts the server and restarts it after a crash or a plugin update.
 - **INVEST notes:** the largest of the early iterations. If the plan grows too big, move grouping and filters out, not capture.
 
+### Iteration 1b: Go port
+- **Tickets:** T23
+- **Status:** not started
+- **Grouping rationale:** Ungrouped, stands alone. It comes before agents report, because every later iteration adds to the server and the store.
+- **What you get:** The same list, with the same shortcut and the same tasks, from one Go binary.
+- **Done when:** the binary has replaced `tasks.py`, tasks saved by the prototype are still there, and `tasks.py` with its tests is deleted.
+- **Carry over:** the page, the HTTP routes, the schema and its version, the one-time code and secret, the checks of `Host` and `Origin`, and every case in `tests/test_tasks.py`. The traps in `docs/plans/completed/2026-12-30-agterm-tasks.md` still apply.
+- **Watch for:**
+  - The store stays at the same path. Test the first start on a store that the prototype wrote.
+  - A running Python server holds `server.lock`. The binary has to stop it the way `ensure_server` does, or the two block each other.
+  - Setup must replace the Python lines in `hooks.conf` and `keymap.conf`, and keep a shortcut the user changed.
+  - agterm starts commands with its own `PATH`, so those lines need the binary's full path.
+  - The plugin install only copies files. Decide how the binary gets onto a machine, and what the skill says when it is missing. `go install` works for a module in a subfolder, but its release tags need the folder's name in front.
+  - The plugin and the binary now update separately. Decide what happens when their versions don't match.
+- **INVEST notes:** no new feature for the user, so "Valuable" rests on the iterations after it. Keep it a port: new features belong to later iterations. Real use starts after iteration 2, because until then this is a manual to-do list.
+
 ### Iteration 2: Agents report
 - **Tickets:** T4, T5, T6
 - **Status:** not started
@@ -149,11 +172,11 @@ There is no local web server in the plugin yet. The current pages are files that
 - **Watch for:**
   - The agent never passes a task number. The command finds the task from `AGTERM_SESSION_ID`, `AGTERM_PANE_ID` and the conversation, so a copied placeholder can't hit the wrong task.
   - `approve-overlay.sh` approves exact shapes only. Report text contains quotes and punctuation, so decide on the input form first; `mailbox-chat.py say` uses a quoted heredoc.
-  - A plugin update during a task changes the script path that the agent was given.
+  - Closing a row in agterm also closes its companions. Agent sessions must not sit under the list's own row, because `open` replaces that row.
   - `agterm-session-new.sh` pins the new session under the caller's session. The server has no session, so it must name the project's session or open one.
   - Nothing in the store or the commands may assume Claude. Each task records which agent runs it. Only Claude is supported in this iteration.
   - `need` approves nothing. A push, a merge or a public comment still goes through the normal permission flow.
-- **INVEST notes:** needs iteration 1.
+- **INVEST notes:** needs iteration 1b.
 
 ### Iteration 3: Answer from the hub
 - **Tickets:** T7, T8
@@ -164,6 +187,7 @@ There is no local web server in the plugin yet. The current pages are files that
 - **Done when:** replies reach an idle agent and a working one, and tests cover `/clear`, a newer question, a lost message and a closed session.
 - **Watch for:**
   - `Waiter` takes every message of its pane. A second waiter would compete for the same mail, so extend this one.
+  - `Waiter` is Python and the store belongs to the binary. Let the hook call the binary for the check and the text, and never open the store itself.
   - `Waiter` holds mail until the turn ends. Reaching a working agent needs a PostToolUse hook as well.
   - Esc fires no Stop event, so after an interrupted turn mail waits until the next turn ends.
   - Take a message and mark it delivered under one write lock, or a retry can deliver it twice.
@@ -255,3 +279,5 @@ There is no local web server in the plugin yet. The current pages are files that
 - 2026-12-30: Codex added as a task's agent (T21, T22) in a new iteration 4; later iterations moved down by one. Jira postponed until after this epic. 9 iterations defined.
 - 2026-12-30: Iteration 1 (Task list) kicked off for planning.
 - 2026-12-30: Iteration 1 done, shipped as `/agterm:tasks` in agterm 4.2.0.
+- 2026-12-30: Ground rules changed: the hub is a Go binary in its own folder of this repo, not Python. Iteration 1b (Go port, T23) added before iteration 2. The Python version of iteration 1 is a prototype.
+- 2026-12-30: Iteration 1b (Go port) kicked off for planning.
