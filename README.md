@@ -377,6 +377,7 @@ You can add and start tasks there, answer questions and permission prompts, and 
 - **Whoever holds a paired device can start agents and approve commands.** "Remove" in the panel shuts a device out at once. A device that isn't paired gets an empty page.
 - **The page is plain http inside the VPN.** Whoever runs the VPN server could read along.
 - **Only addresses of a VPN tunnel are offered,** never one of the local network. While the VPN is down, TaskHub listens on 127.0.0.1 only.
+- **The colors are those of agterm on the Mac.** TaskHub in agterm passes them on, so open it there once. Until then the tablet shows a neutral gray.
 - **The address stays the same,** so a bookmark works. The key of the device is in its browser; if the browser deletes it, pair the device again.
 
 #### Mailbox chat

@@ -402,7 +402,7 @@ func (s *server) read(r *http.Request) (any, error) {
 		result := object{"mark": mark}
 		if deviceOf(r.Context()) != 0 {
 			// agterm gets a new page with a new server, but a device keeps the one that it has
-			result["version"] = s.version
+			result["version"], result["theme"] = s.version, themeCSS()
 		}
 		if !slices.Equal(r.URL.Query()["have"], []string{mark}) {
 			result["tasks"], result["drafts"], result["folders"], result["project"] = snap.Tasks, snap.Drafts, snap.Folders, snap.Project
@@ -419,6 +419,7 @@ func (s *server) read(r *http.Request) (any, error) {
 
 // change is the body of a write; each address uses some of it.
 type change struct {
+	Colors                                                theme
 	Text                                                  *string
 	Key, Title, Project, State, Name, Folder, As, Address string
 	Task, Question, Message, Prompt, Review, Device       int64
@@ -464,6 +465,8 @@ func (s *server) write(r *http.Request) (any, error) {
 		}
 		project, err := s.store.moveTask(ctx, body.Task, folder)
 		return object{"project": project}, err
+	case "/api/theme":
+		return object{}, saveTheme(body.Colors)
 	case "/api/code":
 		return codeAnswer(s.newCode()), nil
 	case "/api/stop":

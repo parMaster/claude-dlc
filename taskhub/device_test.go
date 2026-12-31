@@ -92,7 +92,7 @@ func (d *tablet) open() bool {
 
 // onlyInAgterm are the writes that no device may send.
 func onlyInAgterm() []string {
-	return []string{"/api/open", "/api/review", "/api/code", "/api/stop", "/api/access", "/api/pairing", "/api/unpair"}
+	return []string{"/api/open", "/api/review", "/api/code", "/api/stop", "/api/access", "/api/pairing", "/api/unpair", "/api/theme"}
 }
 
 func TestOnlyAPairedDeviceGetsAnything(t *testing.T) {
@@ -326,6 +326,60 @@ func TestUnfinishedNotesOfAReviewAreKept(t *testing.T) {
 	if len(notes) != 1 || !strings.HasSuffix(notes[0].Text, "3-4: too long\nA1: yes\nbut later") {
 		t.Errorf("notes: %s", toJSON(t, notes))
 	}
+}
+
+// colors is a whole theme with this background and foreground.
+func colors(background, foreground string) theme {
+	t := theme{}
+	for _, name := range themeNames() {
+		t[name] = "#777777"
+	}
+	t["background"], t["foreground"] = background, foreground
+	return t
+}
+
+func TestADeviceGetsTheColorsOfAgterm(t *testing.T) {
+	_, d := newTabletReview(t)
+	const known = "--agterm-background: #"
+	look := func() []string {
+		_, list := d.request(d.remote(""), http.MethodGet, pagePath, "", nil)
+		_, poll := d.request(d.device, http.MethodGet, "/api/tasks", "", nil)
+		review, _ := d.frame()
+		return []string{list, poll, review}
+	}
+	for i, text := range look() {
+		if strings.Contains(text, known) {
+			t.Error("colors from nowhere on page", i)
+		}
+	}
+	for scheme, sent := range map[string]theme{"dark": colors("#25292E", "#DBDBDB"), "light": colors("#fafafa", "#333333")} {
+		d.post(d.local, "/api/theme", object{"colors": sent})
+		want := "html:root { color-scheme: " + scheme + "; --agterm-background: " + sent["background"] + "; --agterm-foreground: " +
+			sent["foreground"] + "; --agterm-color-0: #777777;"
+		for i, text := range look() {
+			if !strings.Contains(text, want) {
+				t.Errorf("no %s colors on page %d", scheme, i)
+			}
+		}
+	}
+
+	_, inAgterm := d.request(d.local, http.MethodGet, pagePath, "", nil)
+	if strings.Contains(inAgterm, known) {
+		t.Error("in agterm the page must take the colors from agterm")
+	}
+}
+
+func TestOnlyAWholeThemeIsTaken(t *testing.T) {
+	d := newTablet(newSandbox(t))
+	missing := colors("#000000", "#ffffff")
+	delete(missing, "color-15")
+	for name, sent := range map[string]any{"none": nil, "not whole": missing, "no color": colors("red", "#ffffff"),
+		"css": colors("#000000;} body { display: none", "#ffffff"), "markup": colors("</style><script>", "#ffffff")} {
+		status, _ := d.request(d.local, http.MethodPost, "/api/theme", toJSON(t, object{"colors": sent}), nil)
+		equal(t, name, status, http.StatusBadRequest)
+	}
+	d.write(filepath.Join(d.data, themeFile), `{"background": "</style>"}`)
+	equal(t, "a broken file", themeCSS(), "")
 }
 
 func TestAnotherFileIsNotSentAsAReview(t *testing.T) {

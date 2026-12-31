@@ -61,6 +61,7 @@ An agent that TaskHub started reports on its task with these. The text comes in 
   <data>/tasks.db     the store: tasks, notes and half-written text
   <data>/server.json   port and secret of the running server
   <data>/server.lock   held by the running server; the system frees it when the process dies
+  <data>/theme.json    agterm's colors, for the page on a tablet
   <data>/server.log    why the last server did not start
 
 Version: %s

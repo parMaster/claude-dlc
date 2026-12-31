@@ -4,6 +4,19 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## taskhub 0.8.2 - 2026-12-31
+
+- A tablet shows TaskHub and reviews in the colors that agterm uses on the Mac, instead of black and white. TaskHub in
+  agterm passes them on, and TaskHub on the tablet follows a change of the theme. An open review keeps its colors.
+- Until the colors are known, the page is a neutral gray, light or dark as the device is set.
+- The text of an open task is larger, on the Mac as well.
+- Hints, ages and labels have more contrast, on the Mac as well.
+
+## agterm 4.9.2 - 2026-12-31
+
+- The `webrev` page falls back to a neutral gray, light or dark, in a browser that has no colors from agterm. In
+  agterm it looks as before.
+
 ## taskhub 0.8.1 - 2026-12-31
 
 - The product is called TaskHub everywhere: on the page, in its sidebar row, in messages and in the texts for agents.

@@ -1,12 +1,15 @@
 :root {
   color-scheme: light dark;
-  --bg: var(--agterm-background, Canvas);
-  --fg: var(--agterm-foreground, CanvasText);
+  /* a neutral gray, for a browser that doesn't know the colors of agterm */
+  --gray-bg: #f3f3f3; --gray-fg: #1f1f1f;
+  --blue: #2160ae; --amber: #855a00; --green: #2a7238; --violet: #7f42a3; --teal: #14707b; --red: #b3332a;
+  --bg: var(--agterm-background, var(--gray-bg));
+  --fg: var(--agterm-foreground, var(--gray-fg));
   /* document text only, a step softer than the theme; --muted, --faint and --rule still derive from --fg */
   --text: color-mix(in srgb, var(--fg) 75%, var(--bg));
-  --accent: var(--agterm-color-4, #3d7fd9);
-  --warn: var(--agterm-color-3, #c99a1e);
-  --bad: var(--agterm-color-1, #c8463c);
+  --accent: var(--agterm-color-4, var(--blue));
+  --warn: var(--agterm-color-3, var(--amber));
+  --bad: var(--agterm-color-1, var(--red));
   --muted: color-mix(in srgb, var(--fg) 55%, transparent);
   --faint: color-mix(in srgb, var(--fg) 32%, transparent);
   --rule: color-mix(in srgb, var(--fg) 13%, transparent);
@@ -17,13 +20,19 @@
   --tint: color-mix(in srgb, var(--fg) 4%, transparent);
   --hover: color-mix(in srgb, var(--fg) 4%, transparent);
   --current: color-mix(in srgb, var(--accent) 10%, transparent);
-  --h1: var(--agterm-color-12, #6aa4f0);
-  --code: color-mix(in srgb, var(--agterm-color-9, #e07a6e) 75%, var(--fg));
-  --link: var(--agterm-color-6, #3fb5c0);
-  --done: var(--agterm-color-2, #5fb36a);
-  --chg: var(--agterm-color-2, #5fb36a);
+  --h1: var(--agterm-color-12, var(--blue));
+  --code: color-mix(in srgb, var(--agterm-color-9, var(--red)) 75%, var(--fg));
+  --link: var(--agterm-color-6, var(--teal));
+  --done: var(--agterm-color-2, var(--green));
+  --chg: var(--agterm-color-2, var(--green));
   --mono: "JetBrainsMono Nerd Font Mono", "JetBrains Mono", ui-monospace, Menlo, monospace;
   --rail: 64px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --gray-bg: #2b2b2b; --gray-fg: #dedede;
+    --blue: #6ea8ee; --amber: #d9ab3c; --green: #74c081; --violet: #c795e4; --teal: #56c2cc; --red: #ee8078;
+  }
 }
 * { box-sizing: border-box; }
 html { scroll-padding-top: 44px; scroll-padding-bottom: 24px; }
@@ -100,11 +109,11 @@ span.tp { display: block; }
 
 #doc pre.code { font-size: 14px; line-height: 1.35; background: var(--tint); border-radius: 4px; padding: 6px 0; overflow-x: auto; }
 pre.code .cl { padding: 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.35em; }
-pre.code .hljs-keyword, pre.code .hljs-selector-tag, pre.code .hljs-doctag { color: var(--agterm-color-5, #b67ad8); }
-pre.code .hljs-string, pre.code .hljs-regexp, pre.code .hljs-addition, pre.code .hljs-symbol { color: var(--agterm-color-2, #5fb36a); }
-pre.code .hljs-number, pre.code .hljs-literal, pre.code .hljs-attr, pre.code .hljs-attribute, pre.code .hljs-property, pre.code .hljs-variable, pre.code .hljs-template-variable { color: var(--agterm-color-6, #3fb5c0); }
-pre.code .hljs-title, pre.code .hljs-section, pre.code .hljs-built_in { color: var(--agterm-color-4, #3d7fd9); }
-pre.code .hljs-type, pre.code .hljs-title.class_ { color: var(--agterm-color-11, #d9b45a); }
+pre.code .hljs-keyword, pre.code .hljs-selector-tag, pre.code .hljs-doctag { color: var(--agterm-color-5, var(--violet)); }
+pre.code .hljs-string, pre.code .hljs-regexp, pre.code .hljs-addition, pre.code .hljs-symbol { color: var(--done); }
+pre.code .hljs-number, pre.code .hljs-literal, pre.code .hljs-attr, pre.code .hljs-attribute, pre.code .hljs-property, pre.code .hljs-variable, pre.code .hljs-template-variable { color: var(--link); }
+pre.code .hljs-title, pre.code .hljs-section, pre.code .hljs-built_in { color: var(--accent); }
+pre.code .hljs-type, pre.code .hljs-title.class_ { color: var(--agterm-color-11, var(--amber)); }
 pre.code .hljs-comment, pre.code .hljs-quote, pre.code .hljs-meta { color: var(--muted); font-style: italic; }
 pre.code .hljs-deletion { color: var(--bad); }
 pre.code .hljs-emphasis { font-style: italic; }

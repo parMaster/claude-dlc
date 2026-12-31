@@ -33,6 +33,9 @@ const (
 	// A device that is in use is noted as seen this often.
 	seenPause = time.Minute
 
+	// The page has an empty style here, for the colors of agterm.
+	themeTag = `<style id="theme">`
+
 	framePath = "/review/"
 	frameLife = 30 * time.Second
 
@@ -336,7 +339,7 @@ func (s *server) forDevices(origin string) http.Handler {
 			return
 		}
 		if r.Method == http.MethodGet && r.URL.Path == listPath() {
-			send(w, http.StatusOK, "text/html; charset=utf-8", own)
+			send(w, http.StatusOK, "text/html; charset=utf-8", bytes.Replace(own, []byte(themeTag), []byte(themeTag+themeCSS()), 1))
 			return
 		}
 		if code, isFrame := strings.CutPrefix(r.URL.Path, framePath); isFrame && r.Method == http.MethodGet {
@@ -546,7 +549,7 @@ func (s *server) sendFrame(w http.ResponseWriter, r *http.Request, code string) 
 		fail(w, err)
 		return
 	}
-	script := "<head>" + strings.Replace(standIn, "__SAVED__", string(data), 1)
+	script := "<head>" + themeTag + themeCSS() + "</style>" + strings.Replace(standIn, "__SAVED__", string(data), 1)
 	w.Header().Set("Content-Security-Policy", framePolicy)
 	send(w, http.StatusOK, "text/html; charset=utf-8", bytes.Replace(text, []byte("<head>"), []byte(script), 1))
 }
