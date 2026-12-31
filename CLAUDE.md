@@ -31,8 +31,7 @@ Add the marketplace and install individual plugins:
   - Each plugin has `.claude-plugin/plugin.json` with name, description, version, author
   - Standard subdirs (use only what's needed): `skills/`, `commands/`, `hooks/`, `scripts/`, `references/`, `agents/`
   - `agents/<name>.md` defines a custom subagent (frontmatter: `name`, `description`, `tools`). Use this — not a prompt-only "don't touch files" instruction inside a skill — whenever a spawned agent must actually be prevented from writing/editing/deleting: the `tools:` list is enforced at the tool-permission layer, so Write/Edit/NotebookEdit simply aren't callable if omitted from it.
-- `taskhub/` — a Go program with its own `go.mod`: TaskHub, the task list that `/agterm:tasks` opens. Nothing outside the folder imports from it, and it reads no plugin files at run time. The plugin calls its commands by name and updates separately, so a command name never goes away. Its release tags hold the folder's name, like `taskhub/v0.1.0`.
-- `CHANGELOG.md` — version history, one section per plugin or `taskhub` version bump
+- `CHANGELOG.md` — version history, one section per plugin version bump
 
 ## Enforcement: Harness Before Prose
 
@@ -56,6 +55,7 @@ idempotently and never clobbers a value the user already set.
 
 ## Conventions
 
+- **TaskHub is another project** — https://github.com/parMaster/taskhub, with its own plugin. `webrev.py` and `mailbox-chat.py` call `taskhub`, only in a session that has `TASKHUB_START`. Nothing here may depend on it. The words of `RING` in `mailbox-chat.py` and the commands `taskhub deliver` and `taskhub review` are shared with it, so they stay as they are.
 - Hook scripts use `${CLAUDE_PLUGIN_ROOT}` for path resolution — plugin files are copied to a cache on install, so absolute/relative paths fail.
 - **Versioning** — each plugin has its own `version` in `plugins/<name>/.claude-plugin/plugin.json`. Use semver: patch for fixes, minor for new components, major for breaking changes. Bump on *any* change to bundled content (skills, scripts, references, hooks) — not just plugin.json.
 - **Changelog** — when bumping a version, update `CHANGELOG.md` in the same commit. Heading format: `## plugin-name X.Y.Z - YYYY-MM-DD`.
@@ -75,8 +75,6 @@ The sibling repo `../cc-thingz` (MIT, Umputun) is the upstream reference. When p
 
 - Test a plugin locally: `claude --plugin-dir plugins/<name>`
 - Run `bash tests/run.sh` before committing — CI runs the same script. Hook and script changes need cases there.
-- After a change in `taskhub/`, run `make test` in that folder. It runs the Go tests and the linter; CI runs the tests.
-- Try a change to TaskHub with `make try` there, never with `make install`: the test build has its own store, so it can't upgrade or break the TaskHub in daily use.
 - Reload without restarting: `/reload-plugins`
 - Installed plugins come from GitHub, not this checkout: a change reaches `/plugin marketplace update` only after it is pushed. Push before telling the user to update or reload.
 - Skills appear in `/` autocomplete the same as `commands/*.md` files — `commands/` is legacy-only now; use `skills/<name>/SKILL.md` for anything new. Both share one frontmatter schema (`description`, `argument-hint`, `disable-model-invocation`, `user-invocable`, `allowed-tools`, ...) and the same `$ARGUMENTS`/`$0`/`$name` argument substitution.

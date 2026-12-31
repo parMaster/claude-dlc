@@ -5,30 +5,20 @@
 # codex-spawn.sh, so opening a page or spawning a session works without a
 # permission rule in settings. A saved rule can't do it: the script path holds
 # the plugin version. Skill allowed-tools can't either: it doesn't bypass the
-# auto-mode classifier. It also approves `taskhub setup` and `taskhub open`, and
-# the reports `taskhub stage`, `plan`, `need` and `finish`, and `taskhub add <folder>`,
-# each with its text in a heredoc.
+# auto-mode classifier.
 #
 # Anything else gets no output, leaving the normal permission flow in charge;
 # this hook never denies.
 #
 # Codex runs the same hook, but it knows no approval there and shows one as a failure, so
-# its calls, which are the ones with a turn_id, get no output either. With `report`,
-# taskhub-turn.sh asks for a PermissionRequest of Codex. Then only the reports and `add`
-# are approved, in the form of that event.
+# its calls, which are the ones with a turn_id, get no output either.
 
-MODE=${1:-}
-EVENT=$(cat)
-if [ "$MODE" = report ]; then
-  COMMAND=$(jq -r 'select(.tool_name == "Bash") | .tool_input.command // empty' <<< "$EVENT")
-else
-  COMMAND=$(jq -r 'select(.turn_id == null) | .tool_input.command // empty' <<< "$EVENT")
-fi
+COMMAND=$(jq -r 'select(.turn_id == null) | .tool_input.command // empty')
 [ -n "$COMMAND" ] || exit 0
 
 # Must be this plugin's script, not any file with the same name.
 ROOT="${CLAUDE_PLUGIN_ROOT:-}"
-[ -n "$ROOT" ] || [ "$MODE" = report ] || exit 0
+[ -n "$ROOT" ] || exit 0
 
 # Strips "<runner> <script path> " in any of its spellings; prints the rest.
 strip_prefix() {
@@ -41,10 +31,6 @@ strip_prefix() {
 }
 
 allow() {
-  if [ "$MODE" = report ]; then
-    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'
-    exit 0
-  fi
   jq -n --arg reason "$1" '{
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
@@ -75,19 +61,6 @@ before_heredoc() {
   printf '%s' "$call"
 }
 
-# An agent's reports on its own task, and `taskhub add` with one folder, plain or in double
-# quotes, which only writes a task down. taskhub checks the name of the stage.
-# `taskhub agent` starts an agent, and no agent has a reason to call it.
-approve_report() {
-  local call plain='[A-Za-z0-9/._~-]+' quoted='"[^"$`\]+"'
-  call=$(before_heredoc "$COMMAND")
-  [[ "$call" =~ ^taskhub\ (stage\ [a-z]+|plan\ [0-9]+|need|finish)$ ]] && allow "TaskHub: report on this session's task"
-  [[ "$call" =~ ^taskhub\ add\ ($plain|$quoted)$ ]] && allow "TaskHub: add a task without starting it"
-  exit 0
-}
-
-[ "$MODE" = report ] && approve_report
-
 # mailbox-chat.py:`status`, `status --wait-codex`, or `say --stdin` with a heredoc.
 if REST=$(strip_prefix python3 mailbox-chat.py); then
   [ "$REST" = status ] && allow "agterm mailbox chat: status of the other pane"
@@ -101,13 +74,6 @@ if REST=$(strip_prefix python3 limits-panel.py); then
   [ "$REST" = setup ] && allow "agterm limits panel: set up and open it in the sidebar"
   exit 0
 fi
-
-# taskhub, a binary the user installed: only the bare `setup` and `open`, which write
-# TaskHub's own files and show it. Its name is looked up on the PATH, like python3.
-case "$COMMAND" in
-  "taskhub setup" | "taskhub open") allow "TaskHub: set up and open it" ;;
-  "taskhub "*) approve_report ;;
-esac
 
 # Spawn scripts: "<cwd>" "<name>" "<prompt file>" ["<flags>"]. The script types
 # the flags raw into the new session's shell, so they may only pick a model.
