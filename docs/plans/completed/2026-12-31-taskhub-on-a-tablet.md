@@ -43,7 +43,7 @@ On the iPad, the user opens the address, types the code once, and gets the list.
 - **Sessions can't be opened on the iPad.** Question dialogs, plan approvals and prompts too long to show say "Answer this on the Mac".
 - **The Mac must be awake, with the VPN up and the list's server running.** Otherwise the iPad says that the Mac doesn't answer. It can't start the server.
 - **The iPad and the Mac each keep their own half-written text.** Sharing it was dropped, because one page could delete what is being written on the other.
-- **Only an address of a VPN tunnel on this Mac is offered,** never one of the local network. This assumes that OpenVPN runs on the Mac and not on the router. No tunnel with an IPv4 address was up during planning, so this is unproven.
+- **Only an address of a VPN tunnel on this Mac is offered,** never one of the local network. The VPN has to be connected on the Mac itself; the one on the router is not enough. With it connected, the Mac had exactly one tunnel with an IPv4 address.
 
 **Access**
 
@@ -110,6 +110,7 @@ On the iPad, the user opens the address, types the code once, and gets the list.
 
 **Not tried yet**
 
+- Whether the iPad reaches the Mac's tunnel address, both with its own VPN and at home through the router, which runs the VPN too. The VPN server may keep its clients apart. Try this before anything else.
 - Whether macOS asks to allow incoming connections for a `go install` binary, and whether it asks again after each update.
 - Whether a listener survives a dropped and returned tunnel. Closing and opening it again avoids the question.
 - macOS may accept a packet for the VPN address that came in over the local network. Pairing must therefore hold without the VPN's help.
@@ -118,20 +119,26 @@ On the iPad, the user opens the address, types the code once, and gets the list.
 ## Definition of Done
 
 - [ ] On the iPad, a task goes from capture through a question, a permission prompt and a review to done, without touching the Mac. Proof: a live run with the user in the test build, in manual mode
-- [ ] A device without a key gets the empty page and nothing else, on every address of the server. Proof: a table test over all routes, for reads and writes
-- [ ] The server's secret fails on the VPN listener, a device key fails on 127.0.0.1, and a device can't call what isn't on its list. Proof: tests
-- [ ] A wrong `Host` or `Origin` is refused on both listeners, also the address of the other one. Proof: tests like `TestRequestsThatMustGetNothing`
-- [ ] A pairing code fails when used, expired, replaced or after 5 wrong tries. Proof: tests
-- [ ] A removed device gets nothing from its next request on. Proof: a test, and the live run
-- [ ] A paired device works after a restart of the server, at the same address. The store holds no usable key. Proof: tests
-- [ ] With access off, or with the address missing or not on a tunnel, only 127.0.0.1 listens. It listens again when the VPN returns. Proof: tests with made-up interfaces, and the VPN switched off and on live
-- [ ] A review sent from the iPad reaches `webrev.py` unchanged, with quotes, line breaks and `--notes` cards, and agterm's selection stays. Proof: tests with the fake `agtermctl`, and the live run
-- [ ] The review frame can't read the key or call the server, and a message from elsewhere does nothing. Proof: a test of the headers, and a hostile page tried in a browser
+- [x] A device without a key gets the empty page and nothing else, on every address of the server. Proof: a table test over all routes, for reads and writes
+- [x] The server's secret fails on the VPN listener, a device key fails on 127.0.0.1, and a device can't call what isn't on its list. Proof: tests
+- [x] A wrong `Host` or `Origin` is refused on both listeners, also the address of the other one. Proof: tests like `TestRequestsThatMustGetNothing`
+- [x] A pairing code fails when used, expired, replaced or after 5 wrong tries. Proof: tests
+- [x] A removed device gets nothing from its next request on. Proof: a test, and the live run
+- [x] A paired device works after a restart of the server, at the same address. The store holds no usable key. Proof: tests
+- [x] With access off, or with the address missing or not on a tunnel, only 127.0.0.1 listens. It listens again when the VPN returns. Proof: tests with made-up interfaces, and the VPN switched off and on live
+- [x] A review sent from the iPad reaches `webrev.py` unchanged, with quotes, line breaks and `--notes` cards, and agterm's selection stays. Proof: tests with the fake `agtermctl`, and the live run
+- [x] The review frame can't read the key or call the server, and a message from elsewhere does nothing. Proof: a test of the headers, and a hostile page tried in a browser
 - [ ] Unfinished review notes survive a reload of the page. Proof: tried live on the iPad
-- [ ] Half-written text on the Mac and on the iPad don't touch each other. Proof: a test
-- [ ] A store from 0.7.0 moves up with its drafts, and its running agent can still report. Proof: a test on a version 5 store
-- [ ] The page wakes up from sleep, and all buttons and fields work with fingers and the on-screen keyboard. Proof: the user tries it on the iPad
+- [x] Half-written text on the Mac and on the iPad don't touch each other. Proof: a test
+- [x] A store from 0.7.0 moves up with its drafts, and its running agent can still report. Proof: a test on a version 5 store
+- [x] The page wakes up from sleep, and all buttons and fields work with fingers and the on-screen keyboard. Proof: the user tries it on the iPad
 - [ ] The list in agterm works as before. Proof: the existing tests pass, and the user looks at it
+
+**What the live run left open.** On the iPad, a task went from Start through a question and a review to done. Pairing, removing and a dropped VPN worked too. The lines above without a tick lack only this:
+
+- a permission prompt on the iPad: Claude never asked in two runs. Prompts are answered in tests, and one was allowed in a headless Firefox with made-up data
+- review notes after a reload on the iPad; the headless Firefox kept them
+- the user's own look at the list in agterm; the existing tests pass
 
 ## Work order
 
@@ -145,14 +152,14 @@ If the plan turns out too big, ship after step 3 and make reviews an iteration o
 
 ## Wrap-up
 
-- [ ] full test suite passes: `bash tests/run.sh`, and `make test` in `taskhub/`
-- [ ] linter passes: `golangci-lint run ./...` in `taskhub/`, which `make test` runs too
-- [ ] no unnecessary new files: if a new file's code or tests fit an existing file, move them there
-- [ ] README.md updated: switching access on, pairing, removing a device, what the iPad can't do, and who could read along
-- [ ] taskhub 0.8.0 and agterm 4.9.0 (for `page.html`), each with a `CHANGELOG.md` entry
-- [ ] iteration 5b is marked done in `docs/plans/wbs-task-hub.md`, and the progress log has a line
-- [ ] move this plan to `docs/plans/completed/` (`mkdir -p docs/plans/completed && mv <plan> docs/plans/completed/`)
-- [ ] single commit: all changes + plan move
+- [x] full test suite passes: `bash tests/run.sh`, and `make test` in `taskhub/`
+- [x] linter passes: `golangci-lint run ./...` in `taskhub/`, which `make test` runs too
+- [x] no unnecessary new files: if a new file's code or tests fit an existing file, move them there
+- [x] README.md updated: switching access on, pairing, removing a device, what the iPad can't do, and who could read along
+- [x] taskhub 0.8.0 and agterm 4.9.0 (for `page.html`), each with a `CHANGELOG.md` entry
+- [x] iteration 5b is marked done in `docs/plans/wbs-task-hub.md`, and the progress log has a line
+- [x] move this plan to `docs/plans/completed/` (`mkdir -p docs/plans/completed && mv <plan> docs/plans/completed/`)
+- [x] single commit: all changes + plan move
 
 ## Post-Completion
 

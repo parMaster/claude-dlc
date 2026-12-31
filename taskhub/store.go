@@ -32,7 +32,7 @@ const (
 )
 
 var (
-	draftName = regexp.MustCompile(`^(?:new|(?:note|reply|prompt):\d{1,15})$`)
+	draftName = regexp.MustCompile(`^(?:new|(?:note|reply|prompt|review):\d{1,15})$`)
 	// The page doesn't take these as a part of @name.
 	notInName = regexp.MustCompile(`[^\p{L}\p{N}_.-]+`)
 )
@@ -115,6 +115,20 @@ func migrations() [][]string {
              id INTEGER PRIMARY KEY AUTOINCREMENT, start INTEGER NOT NULL REFERENCES starts(id), page TEXT NOT NULL UNIQUE,
              session TEXT NOT NULL, file TEXT NOT NULL, name TEXT NOT NULL, copy_row TEXT NOT NULL DEFAULT '',
              copy_page TEXT NOT NULL DEFAULT '', created REAL NOT NULL)`,
+		},
+		{
+			// a device keeps the key, and the store only its SHA-256 hash
+			`CREATE TABLE devices (
+             id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE,
+             created REAL NOT NULL, seen REAL NOT NULL)`,
+			// one row: where the list opens for devices; port is 0 until it was opened once
+			`CREATE TABLE access (
+             id INTEGER PRIMARY KEY CHECK (id = 1), address TEXT NOT NULL, port INTEGER NOT NULL, enabled INTEGER NOT NULL)`,
+			// device 0 is the list in agterm
+			`ALTER TABLE drafts RENAME TO old_drafts`,
+			`CREATE TABLE drafts (device INTEGER NOT NULL, name TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (device, name))`,
+			`INSERT INTO drafts (device, name, text) SELECT 0, name, text FROM old_drafts`,
+			`DROP TABLE old_drafts`,
 		},
 	}
 }
@@ -372,8 +386,7 @@ func (s *store) addTask(ctx context.Context, key, title, project, folder string)
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, "DELETE FROM drafts WHERE name = 'new'")
-		return err
+		return forgetDraft(ctx, tx, "new")
 	})
 	return id, err
 }
@@ -417,8 +430,7 @@ func (s *store) addNote(ctx context.Context, key string, id int64, text string) 
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, "DELETE FROM drafts WHERE name = ?", fmt.Sprintf("note:%d", id))
-		return err
+		return forgetDraft(ctx, tx, fmt.Sprintf("note:%d", id))
 	})
 }
 
@@ -449,12 +461,21 @@ func (s *store) saveDraft(ctx context.Context, name string, text *string) error 
 	}
 	return s.write(ctx, func(tx *sql.Tx) error {
 		if *text == "" {
-			_, err := tx.ExecContext(ctx, "DELETE FROM drafts WHERE name = ?", name)
-			return err
+			return forgetDraft(ctx, tx, name)
 		}
-		_, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO drafts (name, text) VALUES (?, ?)", name, *text)
+		_, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO drafts (device, name, text) VALUES (?, ?, ?)", deviceOf(ctx), name, *text)
 		return err
 	})
+}
+
+// draft returns half-written text of the device that asks, or "".
+func (s *store) draft(ctx context.Context, name string) (string, error) {
+	var text string
+	err := s.db.QueryRowContext(ctx, "SELECT text FROM drafts WHERE name = ? AND device = ?", name, deviceOf(ctx)).Scan(&text)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return text, err
 }
 
 // each calls scan for every row of a query.
@@ -511,8 +532,8 @@ func (s *store) snapshot(ctx context.Context) (*snapshot, error) {
 		return nil, err
 	}
 	for query, into := range map[string]map[string]string{
-		"SELECT name, text FROM drafts":     snap.Drafts,
-		"SELECT name, folder FROM projects": snap.Folders,
+		fmt.Sprintf("SELECT name, text FROM drafts WHERE device = %d", deviceOf(ctx)): snap.Drafts,
+		"SELECT name, folder FROM projects":                                           snap.Folders,
 	} {
 		err = each(ctx, tx, query, func(rows *sql.Rows) error {
 			var name, text string

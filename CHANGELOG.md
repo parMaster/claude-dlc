@@ -4,6 +4,23 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## taskhub 0.8.0 - 2026-12-31
+
+Update the agterm plugin to 4.9.0 as well. Without it, reviews work on a tablet, but their buttons are small there.
+
+- Open the list in a tablet's browser over a VPN. "Devices" at the top of the list switches this on. It is off by
+  default, and the list then listens on an address of a connected VPN tunnel, besides 127.0.0.1.
+- Each device is paired once with a code that works for 5 minutes. "Remove" shuts a device out at once.
+- On the tablet you can add and start tasks, answer questions and permission prompts, and review documents. Sessions
+  and question dialogs still open on the Mac only.
+- A review opens in a sandboxed frame over the list. Its saved notes survive a reload, and become a note on the task
+  if the review ends without them.
+- Half-written text stays on the device where it was written.
+
+## agterm 4.9.0 - 2026-12-31
+
+- The `webrev` page fits a tablet's screen, with larger buttons and no key hints there. In agterm it looks as before.
+
 ## taskhub 0.7.0 - 2026-12-30
 
 Update the agterm plugin to 4.8.0 together with this. Without it, prompts and reviews show in the session only. The

@@ -349,7 +349,7 @@ shortcut ─▶ taskhub open ──▶ starts the server if needed ─▶ shows 
 page in the row ◀── HTTP on 127.0.0.1, with a secret ──▶ server ─▶ tasks.db
 ```
 
-The tasks live in `${XDG_STATE_HOME:-~/.local/state}/claude-dlc/tasks/tasks.db`, a SQLite file that only you can read. A small local server reads and writes it. The shortcut and agterm's launch start the server, so nothing is installed in macOS. After an update of `taskhub`, the next press replaces the running server. It listens on 127.0.0.1 only. Each start makes a new secret, and a request without it gets no data, so other web pages can't reach your tasks.
+The tasks live in `${XDG_STATE_HOME:-~/.local/state}/claude-dlc/tasks/tasks.db`, a SQLite file that only you can read. A small local server reads and writes it. The shortcut and agterm's launch start the server, so nothing is installed in macOS. After an update of `taskhub`, the next press replaces the running server. It listens on 127.0.0.1 only, unless you open the list [on a tablet](#the-list-on-a-tablet). Each start makes a new secret, and a request without it gets no data, so other web pages can't reach your tasks.
 
 If the page says "Not connected, press the shortcut", the server is gone. One press starts it again and opens a new row. A row with text that could not be saved stays open next to it, so you can copy the text. After a reboot, agterm may show a connection error in the row for about a second, until the server runs again.
 
@@ -363,6 +363,21 @@ To remove the list, delete both lines and close its row. The server runs until y
 Both lines hold the full path of `taskhub`, because agterm has a `PATH` of its own. If you move the binary, run `/agterm:tasks` again.
 
 To try a change to `taskhub`, run `make try` in `taskhub/` from an agterm session. It builds the checkout and opens it as "Tasks (test build)" next to your real list. The test build has a store, a server and a row of its own, in `${XDG_STATE_HOME:-~/.local/state}/claude-dlc/tasks-try/`. Sessions it starts report to that store, and load the agterm plugin of the checkout. Delete that folder to start over. The variable `TASKHUB_DATA` is what names another store folder; `taskhub setup` refuses to run with it.
+
+##### The list on a tablet
+
+A tablet can use the list in its browser, over a VPN in which this Mac has a fixed address. It is off by default:
+
+1. Connect the VPN on the Mac. A VPN that runs only on the router is not enough.
+2. Press "Devices" at the top of the list, then "Switch on". The address of the list appears.
+3. Press "Pair a device", open the address on the tablet, and type the code. It works once, for 5 minutes.
+
+You can add and start tasks there, answer questions and permission prompts, and review documents. What needs agterm on the screen stays on the Mac: opening a session, question dialogs, and prompts that are too long to show. The Mac has to be awake, with the VPN connected and the server of the list running.
+
+- **Whoever holds a paired device can start agents and approve commands.** "Remove" in the panel shuts a device out at once. A device that isn't paired gets an empty page.
+- **The page is plain http inside the VPN.** Whoever runs the VPN server could read along.
+- **Only addresses of a VPN tunnel are offered,** never one of the local network. While the VPN is down, the list listens on 127.0.0.1 only.
+- **The address stays the same,** so a bookmark works. The key of the device is in its browser; if the browser deletes it, pair the device again.
 
 #### Mailbox chat
 

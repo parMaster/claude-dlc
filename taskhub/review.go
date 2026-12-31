@@ -40,6 +40,9 @@ type review struct {
 	task              int64
 }
 
+// draft is the name under which a device keeps its unfinished notes.
+func (r *review) draft() string { return fmt.Sprintf("review:%d", r.ID) }
+
 // outcome is what became of a page.
 type outcome struct {
 	State string `json:"outcome"`
@@ -107,10 +110,19 @@ func (s *store) saveCopy(ctx context.Context, r *review, row, page string) error
 // dropReview takes a review off its task. Text of the user that reached nobody becomes a note.
 func (s *store) dropReview(ctx context.Context, r *review, lost string) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM reviews WHERE id = ?", r.ID); err != nil || lost == "" {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM reviews WHERE id = ?", r.ID); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, "INSERT INTO notes (key, task, text, created) VALUES (?, ?, ?, ?) ON CONFLICT (key) DO NOTHING",
+		err := each(ctx, tx, fmt.Sprintf("DELETE FROM drafts WHERE name = 'review:%d' RETURNING text", r.ID), func(rows *sql.Rows) error {
+			var saved string
+			err := rows.Scan(&saved)
+			lost = strings.TrimSpace(lost + "\n" + unfinished(saved))
+			return err
+		})
+		if err != nil || lost == "" {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "INSERT INTO notes (key, task, text, created) VALUES (?, ?, ?, ?) ON CONFLICT (key) DO NOTHING",
 			"review-"+r.page, r.task, "Your review of "+r.Name+" came too late and did not reach the agent:\n\n"+lost, now())
 		return err
 	})
@@ -223,24 +235,33 @@ func (s *server) checkReview(ctx context.Context, r *review) error {
 	return nil
 }
 
-// onPage submits or closes the page of a review in its session.
-func onPage(ctx context.Context, r *review, verb string, args ...string) error {
+// pageInSession returns the page of a review as agterm shows it, and its session.
+func pageInSession(ctx context.Context, r *review) (overlay, *session, error) {
 	everything, err := sessions(ctx)
 	if err != nil {
-		return err
+		return overlay{}, nil, err
 	}
 	in := find(everything, r.session)
 	if in == nil {
-		return errReviewOver
+		return overlay{}, nil, errReviewOver
 	}
-	// agterm takes a place and not a page, so another page in that place must not get the answer
 	i := slices.IndexFunc(in.HTMLOverlays, func(o overlay) bool { return o.ID == r.page })
 	if i < 0 {
-		return errReviewOver
+		return overlay{}, nil, errReviewOver
+	}
+	return in.HTMLOverlays[i], in, nil
+}
+
+// onPage submits or closes the page of a review in its session.
+func onPage(ctx context.Context, r *review, verb string, args ...string) error {
+	// agterm takes a place and not a page, so another page in that place must not get the answer
+	shown, in, err := pageInSession(ctx, r)
+	if err != nil {
+		return err
 	}
 	call := at(in.ID, in.window, append([]string{"session", "overlay", verb}, args...)...)
-	if slot := in.HTMLOverlays[i].Pane; slot != "" {
-		call = append(call, "--pane", slot)
+	if shown.Pane != "" {
+		call = append(call, "--pane", shown.Pane)
 	}
 	_, err = agterm(ctx, call...)
 	return err
@@ -341,7 +362,7 @@ func (s *server) cancelReview(ctx context.Context, id int64) error {
 	if err := onPage(ctx, r, "close"); err != nil {
 		return err
 	}
-	return s.endReview(ctx, r, "")
+	return errors.Join(s.store.saveDraft(ctx, r.draft(), new(string)), s.endReview(ctx, r, ""))
 }
 
 // ownRow returns the row of the list that talks to this server, the active one first, or nil.

@@ -2,6 +2,7 @@
 <html data-style="__WEBREV_STYLE__">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__WEBREV_TITLE__</title>
 <style>
 /*__WEBREV_SHARED_CSS__*/
@@ -144,6 +145,15 @@ header button.primary.held .key { display: none; }
 [data-style="terminal"] .toc-list { padding: 0; }
 [data-style="terminal"] .toc-item { padding: 2px 1ch; }
 [data-style="terminal"] .toc-item .ln { font: inherit; }
+
+/* a tablet: no keys to name, fields that Safari doesn't zoom into, and room for a finger */
+@media (hover: none) and (pointer: coarse) {
+  header button .key, .editor .row .hint { display: none; }
+  header { height: auto; min-height: 44px; flex-wrap: wrap; }
+  header button, .editor .row button { height: 36px; padding: 0 14px; }
+  .editor textarea { font-size: 16px; }
+  .an-opts { row-gap: 12px; }
+}
 </style>
 </head>
 <body>

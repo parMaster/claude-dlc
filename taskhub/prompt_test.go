@@ -404,7 +404,7 @@ func TestTheInputOfASettledPromptIsGone(t *testing.T) {
 
 func TestAStoreOfVersion4MovesUp(t *testing.T) {
 	b := newSandbox(t)
-	b.add(b.store(migrations()[:4]), "a")
+	b.addOld(4)
 	b.sql(`INSERT INTO starts (task, agent, session, pane, created, used, known, conversation)
 		VALUES (1, 'claude', 's', 'p', 1, 2, 'c1', 'c1')`)
 	st := b.store(migrations())

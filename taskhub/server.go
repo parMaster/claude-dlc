@@ -164,6 +164,7 @@ func (i serverInfo) url(path string) string {
 type server struct {
 	listen  net.Listener
 	store   *store
+	remote  *remote
 	http    *http.Server
 	stopped chan struct{}
 	codes   map[string]time.Time
@@ -197,7 +198,8 @@ func newServer(ctx context.Context, st *store, version string, codeLife time.Dur
 		return nil, errors.Join(errors.New("the server got no port"), listen.Close())
 	}
 	s := &server{listen: listen, store: st, version: version, policy: pagePolicy(), codeLife: codeLife,
-		info: serverInfo{Port: address.Port, Secret: token(secretBytes)}, stopped: make(chan struct{}), codes: map[string]time.Time{}}
+		info: serverInfo{Port: address.Port, Secret: token(secretBytes)}, stopped: make(chan struct{}), codes: map[string]time.Time{},
+		remote: &remote{tunnels: tunnels, frames: map[string]frame{}}}
 	// a client that sends half a request must not hold its connection forever.
 	// Nothing is logged, because requests carry customer text.
 	s.http = &http.Server{Handler: s, ReadTimeout: readTimeout, ErrorLog: log.New(io.Discard, "", 0)}
@@ -225,6 +227,12 @@ func (s *server) stop(ctx context.Context) {
 		}
 		close(s.stopped)
 	})
+}
+
+func codeAnswer(code string) any {
+	return struct {
+		Code string `json:"code"`
+	}{code}
 }
 
 // newCode returns a code that a page can swap for the secret once.
@@ -261,13 +269,8 @@ type object map[string]any
 
 // ServeHTTP answers the page, and the commands of this program.
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	head := w.Header()
-	head.Set("Cache-Control", "no-store")
-	head.Set("Content-Security-Policy", s.policy)
-	head.Set("Referrer-Policy", "no-referrer")
-	head.Set("X-Content-Type-Options", "nosniff")
-
-	if err := s.check(r); err != nil {
+	setHeaders(w, s.policy)
+	if err := check(r, s.info.url("")); err != nil {
 		fail(w, err)
 		return
 	}
@@ -283,16 +286,24 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, result)
 }
 
-// check refuses requests that a foreign web page could have sent.
-func (s *server) check(r *http.Request) error {
+func setHeaders(w http.ResponseWriter, policy string) {
+	head := w.Header()
+	head.Set("Cache-Control", "no-store")
+	head.Set("Content-Security-Policy", policy)
+	head.Set("Referrer-Policy", "no-referrer")
+	head.Set("X-Content-Type-Options", "nosniff")
+}
+
+// check refuses requests that a foreign web page could have sent. The origin is the address that took the request.
+func check(r *http.Request, origin string) error {
 	switch {
 	// another name for this address means a web page that pointed its own domain here
-	case "http://"+r.Host != s.info.url(""):
+	case "http://"+r.Host != origin:
 		return refusal{"wrong host", http.StatusForbidden}
 	case r.Method != http.MethodGet && r.Method != http.MethodPost:
 		return refusal{"wrong method", http.StatusMethodNotAllowed}
 	// browsers send no Origin on a page's own reads
-	case r.Method == http.MethodPost && r.Header.Get("Origin") != s.info.url(""):
+	case r.Method == http.MethodPost && r.Header.Get("Origin") != origin:
 		return refusal{"wrong origin", http.StatusForbidden}
 	}
 	return nil
@@ -388,10 +399,17 @@ func (s *server) read(r *http.Request) (any, error) {
 		}
 		digest := sha256.Sum256(data)
 		mark := hex.EncodeToString(digest[:])
-		if slices.Equal(r.URL.Query()["have"], []string{mark}) {
-			return object{"mark": mark}, nil
+		result := object{"mark": mark}
+		if deviceOf(r.Context()) != 0 {
+			// agterm gets a new page with a new server, but a device keeps the one that it has
+			result["version"] = s.version
 		}
-		return object{"mark": mark, "tasks": snap.Tasks, "drafts": snap.Drafts, "folders": snap.Folders, "project": snap.Project}, nil
+		if !slices.Equal(r.URL.Query()["have"], []string{mark}) {
+			result["tasks"], result["drafts"], result["folders"], result["project"] = snap.Tasks, snap.Drafts, snap.Folders, snap.Project
+		}
+		return result, nil
+	case "/api/devices":
+		return s.panel(r.Context())
 	case "/api/suggestions":
 		found, err := suggestions(r.Context(), r.URL.Query().Get("project"))
 		return object{"folders": found}, err
@@ -401,10 +419,10 @@ func (s *server) read(r *http.Request) (any, error) {
 
 // change is the body of a write; each address uses some of it.
 type change struct {
-	Text                                         *string
-	Key, Title, Project, State, Name, Folder, As string
-	Task, Question, Message, Prompt, Review      int64
-	Answer, Typed                                bool
+	Text                                                  *string
+	Key, Title, Project, State, Name, Folder, As, Address string
+	Task, Question, Message, Prompt, Review, Device       int64
+	Answer, Typed, On                                     bool
 }
 
 // text is "" when none was sent.
@@ -447,11 +465,15 @@ func (s *server) write(r *http.Request) (any, error) {
 		project, err := s.store.moveTask(ctx, body.Task, folder)
 		return object{"project": project}, err
 	case "/api/code":
-		return object{"code": s.newCode()}, nil
+		return codeAnswer(s.newCode()), nil
 	case "/api/stop":
 		// a stop waits for the answers that are under way, and this is one of them
 		go s.stop(ctx)
 		return object{}, nil
+	}
+	if r.URL.Path == "/api/review-page" {
+		code, err := s.reviewPage(ctx, body.Review)
+		return codeAnswer(code), err
 	}
 	return object{}, s.writeAgent(ctx, r.URL.Path, &body)
 }
@@ -474,6 +496,15 @@ func (s *server) writeAgent(ctx context.Context, path string, body *change) erro
 		return s.openReview(ctx, body.Review)
 	case "/api/cancel-review":
 		return s.cancelReview(ctx, body.Review)
+	case "/api/submit-review":
+		return s.submitReview(ctx, body.Review, body.text())
+	case "/api/access":
+		return s.setAccess(ctx, body.On, body.Address)
+	case "/api/pairing":
+		s.newPairing()
+		return nil
+	case "/api/unpair":
+		return s.store.dropDevice(ctx, body.Device)
 	}
 	return refusal{"no such address", http.StatusNotFound}
 }
@@ -517,6 +548,7 @@ func (h *hub) serve(ctx context.Context) error {
 	var watch sync.WaitGroup
 	watch.Go(func() { s.watch(watching) })
 	watch.Go(func() { s.watchReviews(watching) })
+	watch.Go(func() { s.watchAccess(watching) })
 	defer watch.Wait()
 	defer cancel()
 	return s.serve()

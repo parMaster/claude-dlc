@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tasks</title>
 <style>
 :root {
@@ -89,6 +90,17 @@ textarea:focus { border-color: var(--accent); }
 .card pre { margin: 4px 0 8px; padding: 6px 10px; border-left: 2px solid var(--rule); color: var(--fg); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 .card .choices { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; } .choices .act { color: var(--fg); text-align: left; overflow-wrap: anywhere; }
 .choices .act:hover:enabled { border-color: var(--accent); } .choices .act:disabled { color: var(--faint); cursor: default; }
+.panel { margin-top: 12px; } .panel .dev { display: flex; align-items: center; gap: 12px; padding: 3px 0; font-size: 13px; } .panel .dev .sp { flex: 1; }
+.panel .code { color: var(--fg); font-size: 20px; letter-spacing: 2px; }
+.touch { display: none; }
+.pair { max-width: 420px; margin: 18vh auto 0; } .pair input { width: 100%; padding: 11px 14px; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); color: var(--fg); font: inherit; text-transform: uppercase; }
+.frame { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; background: var(--bg); }
+.frame .bar { display: flex; align-items: center; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--rule); font-size: 13px; } .frame iframe { flex: 1; width: 100%; border: 0; }
+/* Safari zooms into a field with smaller text, and a finger needs more room than a pointer */
+[data-device] :is(input, textarea) { font-size: 16px; } [data-device] .touch { display: inline-block; }
+[data-device] :is(.act, .states button, .go, .touch) { min-height: 38px; padding: 6px 14px; font-size: 14px; } [data-device] .go.start { opacity: 1; }
+[data-device] .under { align-items: center; } [data-device] .tab { padding: 8px 0; } [data-device] .lives button { padding: 8px; } [data-device] .row { grid-template-columns: 34px 46px 1fr auto 84px auto; padding: 9px 8px; }
+[data-device] .box { width: 26px; height: 26px; } [data-device] .detail { margin-left: 12px; } [data-device] .hint .touch { margin-right: 10px; }
 </style>
 </head>
 <body hidden>
@@ -97,12 +109,20 @@ textarea:focus { border-color: var(--accent); }
     <form class="capture" id="capture">
       <input id="new" autocomplete="off" spellcheck="false" placeholder="New task, Enter to save. @project or @~/folder says where">
       <span class="chip" id="chip"></span>
+      <button class="act touch" id="add">Add</button>
     </form>
     <div class="under" id="tabs"></div>
+    <div class="card panel" id="devices" hidden></div>
     <div class="offline" id="offline" hidden></div>
   </div>
   <div id="list"></div>
 </main>
+<form class="pair" id="pair" hidden>
+  <p>This device is not paired. Open "Devices" in the list on the Mac, press "Pair a device", and type the code here.</p>
+  <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX">
+  <p class="offline" id="refused"></p>
+  <button class="act">Pair</button>
+</form>
 <div class="toast" id="toast" hidden></div>
 <script>
 const MIN = 60, H = 60 * MIN, D = 24 * H;
@@ -110,6 +130,8 @@ const STATES = {left: 'left', needs: 'needs me', waiting: 'waiting', done: 'done
 const RANK = {needs: 0, left: 1, waiting: 2, done: 3};
 const POLL = 2000, DRAFT_WAIT = 300;
 let data = null, view = 'open', openId = null, online = false, waited = false;
+// a tablet reaches the list over the VPN; what needs agterm on the screen is left out there
+const DEVICE = 'device' in document.documentElement.dataset;
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const age = (t) => { const d = Date.now() / 1000 - t; return d < MIN ? 'now' : d < H ? Math.floor(d / MIN) + 'm' : d < D ? Math.floor(d / H) + 'h' : Math.floor(d / D) + 'd'; };
@@ -126,7 +148,7 @@ const toast = (text, undo) => {
 // --- the server
 
 // a reload of the row keeps this storage, while the code in the address works only once
-let secret = sessionStorage.getItem('secret');
+let secret = DEVICE ? localStorage.getItem('key') : sessionStorage.getItem('secret');
 const code = location.hash.slice(1);
 history.replaceState(null, '', location.pathname);
 
@@ -143,33 +165,60 @@ const dirty = new Map();
 const showTitle = () => { document.title = dirty.size ? 'Tasks (unsaved)' : online ? 'Tasks' : 'Tasks (not connected)'; };
 const setOnline = (on, why) => {
   online = on;
-  $('offline').textContent = why || 'Not connected, press the shortcut';
+  $('offline').textContent = why || (DEVICE ? 'The Mac does not answer. It must be awake, with the VPN connected and the task list running.' : 'Not connected, press the shortcut');
   $('offline').hidden = on;
   if (on || waited) document.body.hidden = false;
   showTitle();
 };
 const failed = (e) => {
+  if (DEVICE && e.status === 401) return askCode();
   // the server answered, but it could not do this
   if (e.status && e.status !== 401) setOnline(false, e.message); else setOnline(false);
+};
+
+// --- pairing
+
+const askCode = () => {
+  if (secret) { secret = null; localStorage.removeItem('key'); }
+  online = false; document.body.hidden = false; $('pair').hidden = false;
+  document.querySelector('main').hidden = true;
+};
+$('pair').onsubmit = async (e) => {
+  e.preventDefault(); $('refused').textContent = '';
+  try {
+    // an iPad calls itself a Mac, but only the iPad takes several fingers
+    const name = /iPad|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 ? 'iPad' : /Android/.test(navigator.userAgent) ? 'Android device' : 'Browser';
+    secret = (await call('/api/pair', {code: $('code').value, name})).key;
+  } catch (e) { $('refused').textContent = e.status ? e.message : 'The Mac does not answer.'; return; }
+  localStorage.setItem('key', secret);
+  $('code').value = ''; $('pair').hidden = true; document.querySelector('main').hidden = false;
+  refresh();
 };
 
 // one write at a time, so a late draft can't come back after its task was saved
 let queue = Promise.resolve();
 const send = (path, body) => { const run = queue.then(() => call(path, body)); queue = run.catch(() => {}); return run; };
 
+// an updated taskhub has another page, which a device loads once no text can get lost
+let version = null;
+const idle = () => !dirty.size && !asking.size && !reviewing && !(document.activeElement && document.activeElement.matches('input, textarea') && document.activeElement.value);
 const refresh = async () => {
   try {
+    if (DEVICE && !secret) return askCode();
     if (!secret) {
       if (!code) throw new Error();
       secret = (await call('/api/session', {code})).secret;
       sessionStorage.setItem('secret', secret);
     }
     const got = await call('/api/tasks?have=' + (data ? data.mark : ''));
+    if (version && version !== got.version && DEVICE && idle()) return location.reload();
+    version = version || got.version;
     const first = !data;
     if (got.tasks) data = got;
     if (!online) setOnline(true);
     if (first) start();
     draw();
+    if (!$('devices').hidden) await drawDevices();
     for (const name of dirty.keys()) saveDraft(name);
   } catch (e) { failed(e); }
 };
@@ -314,11 +363,13 @@ const about = (t) => asks(t) && !answered(t) ? {question: t.agent.question, answ
 // how the last turn ended without a report
 const ENDINGS = {silent: 'stopped without a report', error: 'stopped on an error', interrupted: 'interrupted', gone: 'the agent is gone', cleared: 'the conversation was cleared', background: 'in the background'};
 const gone = (t) => Boolean(t.agent && t.agent.ending && t.agent.ending.kind === 'gone');
+// a session can only be shown in agterm
+const sessionButton = (t, text) => DEVICE ? el('span', 'hint', 'Answer this on the Mac.') : btn('act', text, () => openSession(t));
 const endCard = (t) => {
   const e = t.agent.ending, text = ENDINGS[e.kind], card = el('div', t.state === 'needs' ? 'card ask' : 'card'), head = el('div', 'head', text[0].toUpperCase() + text.slice(1) + ', '), time = el('span');
   time.dataset.at = e.at; head.append(time); card.append(head);
   if (e.text) { const said = el('p'); said.append(linked(e.text)); card.append(said); }
-  if (t.agent.open && e.kind !== 'background') card.append(btn('act', 'Open the session', () => openSession(t)));
+  if (!DEVICE && t.agent.open && e.kind !== 'background') card.append(btn('act', 'Open the session', () => openSession(t)));
   return card;
 };
 const stepsCard = (t) => {
@@ -341,7 +392,7 @@ const askCard = (t) => {
     });
     card.append(list);
   }
-  if (t.agent.open && !gone(t)) card.append(btn('act', t.agent.reachable ? 'Open the session' : 'Answer in the session', () => openSession(t)));
+  if (t.agent.open && !gone(t) && !(DEVICE && t.agent.reachable)) card.append(sessionButton(t, t.agent.reachable ? 'Open the session' : 'Answer in the session'));
   return card;
 };
 const callHead = (text, at) => { const head = el('div', 'head', text + ', '), time = el('span'); time.dataset.at = at; head.append(time); return head; };
@@ -358,28 +409,28 @@ const promptCard = (t, p) => {
   for (const part of p.shows) { if (part.name) card.append(el('div', 'name', part.name)); card.append(el('pre', '', part.text)); }
   if (p.folder) card.append(el('div', 'name', 'in ' + p.folder));
   if (p.state === 'answered') return card;
-  const choices = el('div', 'choices'), inSession = () => btn('act', p.dialog || p.state === 'session' ? 'Answer in the session' : 'Open the session', () => openSession(t));
+  const choices = el('div', 'choices'), inSession = () => sessionButton(t, p.dialog || p.state === 'session' ? 'Answer in the session' : 'Open the session');
   if (p.dialog || p.state === 'session') { choices.append(inSession()); card.append(choices); return card; }
   const allow = p.long ? [] : [btn('act', 'Allow once', () => answerPrompt(t, p, 'once'))];
   if (!p.long && p.always.length) allow.push(btn('act', 'Always allow: ' + p.always.join(', '), () => answerPrompt(t, p, 'always')));
   choices.append(...allow, btn('act', 'Refuse', () => answerPrompt(t, p, 'refuse')));
-  if (p.long || p.subagent) choices.append(inSession());
+  if (p.long || (p.subagent && !DEVICE)) choices.append(inSession());
   const name = 'prompt:' + p.id, why = el('textarea');
   // an allowed tool takes no text along, and a text must not get lost with a click
   const follow = () => allow.forEach((b) => { b.disabled = Boolean(why.value.trim()); });
   why.placeholder = 'Say why, or what to do instead'; why.value = drafts[name] || ''; follow();
   why.oninput = () => { typed(name, why.value); follow(); };
   why.onkeydown = (e) => { if (e.key === 'Enter' && e.metaKey && !e.isComposing && why.value.trim()) { e.preventDefault(); answerPrompt(t, p, 'refuse'); } };
-  card.append(choices, why, el('div', 'hint', 'A text goes with "Refuse", also with ⌘Enter.' + (allow.length > 1 ? ' "Always allow" is saved ' + p.saved.join(' and ') + '.' : '') + (p.long ? ' This is too long to be shown in full, so allow it in the session.' : '') + (p.subagent ? ' The session shows this only after you open it from here.' : '')));
+  card.append(choices, why, el('div', 'hint', 'A text goes with "Refuse"' + (DEVICE ? '.' : ', also with ⌘Enter.') + (allow.length > 1 ? ' "Always allow" is saved ' + p.saved.join(' and ') + '.' : '') + (p.long ? ' This is too long to be shown in full, so allow it in the session.' : '') + (p.subagent && !DEVICE ? ' The session shows this only after you open it from here.' : '')));
   return card;
 };
 const reviewCard = (t, r) => {
   const card = el('div', 'card ask'), choices = el('div', 'choices');
-  choices.append(btn('act', 'Review', () => once(t, () => act('/api/review', {review: r.id}))), btn('act', 'Cancel the review', () => once(t, () => act('/api/cancel-review', {review: r.id}))));
+  choices.append(btn('act', 'Review', () => once(t, () => DEVICE ? openFrame(r) : act('/api/review', {review: r.id}))), btn('act', 'Cancel the review', () => once(t, () => act('/api/cancel-review', {review: r.id}))));
   card.append(callHead(agentName(t) + ' waits for your review', r.created), el('p', '', r.name), choices);
   return card;
 };
-const elsewhereCard = (t) => { const card = el('div', 'card ask'); card.append(callHead(agentName(t) + ' asks something in its session', t.agent.elsewhere), btn('act', 'Open the session', () => openSession(t))); return card; };
+const elsewhereCard = (t) => { const card = el('div', 'card ask'); card.append(callHead(agentName(t) + ' asks something in its session', t.agent.elsewhere), sessionButton(t, 'Open the session')); return card; };
 // Each card stays the same node while it says the same, so a reason that is being written survives the others.
 const drawCalls = (t, box, reply) => {
   const old = box.cards || new Map(), a = t.agent, wanted = box.cards = new Map();
@@ -408,11 +459,11 @@ const textCard = (t, m) => {
     const away = (as) => once(t, () => act('/api/put-away', {message: m.id, as}));
     if (t.agent.reachable) card.append(btn('act', 'Send it now', () => write(t, {...about(t), text: m.text, message: m.id})));
     card.append(btn('act', 'Keep as a note', () => away('noted')), btn('act', 'Drop', () => away('dropped')));
-  } else if (slow(m) && t.agent.open) card.append(btn('act', 'Open the session', () => openSession(t)));
+  } else if (!DEVICE && slow(m) && t.agent.open) card.append(btn('act', 'Open the session', () => openSession(t)));
   return card;
 };
 const resultCard = (r) => { const card = el('div', 'card result'), text = el('p'); text.append(linked(r.text)); card.append(el('div', 'head', 'Result'), text); return card; };
-const agentButton = (t) => t.agent && t.agent.open && (!gone(t) || t.state === 'done') ? btn('go', 'Open', () => openSession(t)) : t.state === 'done' ? el('span') : btn('go start', 'Start', () => startAgent(t));
+const agentButton = (t) => t.agent && t.agent.open && (!gone(t) || t.state === 'done') ? DEVICE ? el('span') : btn('go', 'Open', () => openSession(t)) : t.state === 'done' ? el('span') : btn('go start', 'Start', () => startAgent(t));
 const said = (t) => {
   if (!t.agent || shownState(t) === 'done') return null;
   const r = t.agent.last, e = t.agent.ending, p = t.agent.plan, line = el('span', 'said'), [prompt] = t.agent.prompts, [review] = t.agent.reviews;
@@ -439,20 +490,23 @@ const detail = (t) => {
     const box = el('div', 'detail'), a = el('textarea');
     a.placeholder = 'Add a note'; a.value = drafts[name] || '';
     a.oninput = () => typed(name, a.value);
-    a.onkeydown = (e) => { if (e.key === 'Enter' && e.metaKey && !e.isComposing && a.value.trim()) { e.preventDefault(); submit(name, a, '/api/note', {task: t.id, text: a.value}); } };
+    const saveNote = () => { if (a.value.trim()) submit(name, a, '/api/note', {task: t.id, text: a.value}); };
+    a.onkeydown = (e) => { if (e.key === 'Enter' && e.metaKey && !e.isComposing && a.value.trim()) { e.preventDefault(); saveNote(); } };
     const reply = 'reply:' + t.id, send = el('div'), b = el('textarea');
     b.placeholder = 'Write to ' + (t.agent ? t.agent.name[0].toUpperCase() + t.agent.name.slice(1) : 'the agent'); b.value = drafts[reply] || '';
     // the text belongs to what the page showed when it was begun, also when a new question comes in while it is written
     let to = null;
     const now = () => about(data.tasks.find((other) => other.id === t.id));
     b.oninput = () => { if (!b.value.trim()) to = null; else if (!to) to = now(); typed(reply, b.value); };
-    b.onkeydown = (e) => {
-      if (e.key !== 'Enter' || !e.metaKey || e.isComposing || !b.value.trim()) return;
-      e.preventDefault(); const body = {task: t.id, text: b.value, typed: true, ...(to || now())}, was = to; to = null;
+    const sendText = () => {
+      if (!b.value.trim()) return;
+      const body = {task: t.id, text: b.value, typed: true, ...(to || now())}, was = to; to = null;
       submit(reply, b, '/api/message', body).then((sent) => { if (!sent) to = was; });
     };
-    send.append(b, el('div', 'hint', '⌘Enter sends it to the agent.'));
-    box.append(el('div', 'states'), el('div'), el('div'), el('div'), send, el('div'), el('div', 'notes'), a, el('div', 'hint', '⌘Enter saves the note, for you and the next agent. A half-written text is kept.'));
+    b.onkeydown = (e) => { if (e.key === 'Enter' && e.metaKey && !e.isComposing && b.value.trim()) { e.preventDefault(); sendText(); } };
+    const hint = (button, run, keys, more) => { const line = el('div', 'hint'); line.append(btn('act touch', button, run), (DEVICE ? '' : keys) + more); return line; };
+    send.append(b, hint('Send', sendText, '⌘Enter sends it to the agent.', ''));
+    box.append(el('div', 'states'), el('div'), el('div'), el('div'), send, el('div'), el('div', 'notes'), a, hint('Save', saveNote, '⌘Enter saves the note, for you and the next agent. ', 'A half-written text is kept.'));
     return box;
   });
   const [states, folder, calls, cards, send, more, notes] = d.children;
@@ -496,7 +550,70 @@ const heading = (name, count) => reuse('group:' + name, String(count), () => { c
 
 const TABS = [['open', 'open', ''], ['needs', 'needs me', ' n-needs'], ['waiting', 'waiting', ''], ['done', 'done', '']];
 const tabs = TABS.map(([k]) => btn('tab', '', () => { view = k; openId = null; draw(); }));
-$('tabs').append(...tabs, el('span', 'sp'), el('span', '', 'Tasks'));
+const devicesTab = btn('tab', 'Devices', () => { $('devices').hidden = !$('devices').hidden; devicesTab.classList.toggle('on', !$('devices').hidden); panelSign = ''; if (!$('devices').hidden) refresh(); });
+$('tabs').append(...tabs, el('span', 'sp'), ...(DEVICE ? [] : [devicesTab]), el('span', '', 'Tasks'));
+
+// --- the tablets, in agterm only
+
+let panelSign = '';
+const left = (ends) => { const s = Math.max(0, Math.round(ends - Date.now() / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const drawDevices = async () => {
+  const p = await call('/api/devices'), box = $('devices');
+  const sign = JSON.stringify([p, p.devices.map((d) => age(d.seen))]);
+  if (sign !== panelSign) {
+    panelSign = sign;
+    const line = (...parts) => { const l = el('div', 'dev'); l.append(...parts); return l; };
+    const toggle = async (body) => { if (await act('/api/access', body)) panelSign = ''; };
+    const rows = [el('div', 'head', 'Tablet access over the VPN')];
+    if (p.on) rows.push(line(btn('act', 'Switch off', () => toggle({on: false})), el('span', '', p.url || p.status || 'Opening…')));
+    else if (p.addresses.length) rows.push(line(...p.addresses.map((address) => btn('act', p.addresses.length > 1 ? 'Switch on at ' + address : 'Switch on', () => toggle({on: true, address})))));
+    else rows.push(line(el('span', '', 'No VPN is connected on this Mac.')));
+    // the VPN gave this Mac another address
+    if (p.on && !p.url && p.addresses.length && !p.addresses.includes(p.address)) rows.push(line(...p.addresses.map((address) => btn('act', 'Use ' + address, () => toggle({on: true, address})))));
+    if (p.code) { const time = el('span'); time.dataset.ends = p.ends; rows.push(line(el('span', '', 'Type this on the device:'), el('span', 'code', p.code), time)); }
+    else if (p.url) rows.push(line(btn('act', 'Pair a device', () => act('/api/pairing', {}))));
+    for (const d of p.devices) rows.push(line(el('span', '', d.name), el('span', 'num', 'paired ' + age(d.created) + ', seen ' + age(d.seen)), el('span', 'sp'), btn('act', 'Remove', () => act('/api/unpair', {device: d.id}))));
+    box.replaceChildren(...rows);
+  }
+  for (const time of box.querySelectorAll('[data-ends]')) time.textContent = left(Number(time.dataset.ends));
+};
+
+// --- a review on a tablet
+
+// The page of a review runs in a frame without an origin. It can only send messages, and this list acts on them for that review alone.
+let reviewing = null;
+const closeFrame = () => { if (reviewing) reviewing.box.remove(); reviewing = null; };
+const openFrame = async (r) => {
+  if (reviewing) return;
+  let got;
+  // after the drafts that are under way, because the page brings its saved notes along
+  try { got = await send('/api/review-page', {review: r.id}); } catch (e) { if (refused(e)) toast(e.message); else failed(e); await refresh(); return; }
+  if (reviewing) return;
+  const box = el('div', 'frame'), bar = el('div', 'bar'), page = el('iframe');
+  bar.append(btn('act', 'Back to the list', closeFrame), el('span', '', r.name));
+  page.src = '/review/' + got.code; box.append(bar, page);
+  reviewing = {id: r.id, box, page}; document.body.append(box);
+};
+addEventListener('message', async (e) => {
+  const now = reviewing, said = e.data;
+  if (!now || e.source !== now.page.contentWindow || !said) return;
+  const name = 'review:' + now.id;
+  if (typeof said.saved === 'string') { drafts[name] = said.saved; dirty.set(name, true); showTitle(); saveDraft(name); return; }
+  const submits = said.call === 'session.overlay.submit' && typeof said.value === 'string';
+  if (!submits && said.call !== 'session.overlay.close') return;
+  try { await send(submits ? '/api/submit-review' : '/api/cancel-review', {review: now.id, text: submits ? said.value : ''}); } catch (error) {
+    now.page.contentWindow?.postMessage({id: said.id, error: error.status ? error.message : 'The Mac does not answer.'}, '*');
+    return;
+  }
+  delete drafts[name]; dirty.delete(name); showTitle();
+  if (reviewing === now) closeFrame();
+  await refresh();
+});
+// it was answered on the Mac, or its session closed; the server makes a note of what was written here
+const checkFrame = () => {
+  if (!reviewing || data.tasks.some((t) => t.agent && t.agent.reviews.some((r) => r.id === reviewing.id))) return;
+  closeFrame(); toast('This review is over. What you wrote is a note on the task.');
+};
 
 const draw = () => {
   if (!data) return;
@@ -520,7 +637,7 @@ const draw = () => {
     if (!wanted.includes(entry.node)) nodes.delete(key);
   }
   for (const e of $('list').querySelectorAll('[data-at]')) { const text = age(Number(e.dataset.at)); if (e.textContent !== text) e.textContent = text; }
-  showChip();
+  checkFrame(); showChip();
 };
 
 // --- a new task
@@ -547,11 +664,14 @@ const start = () => {
 // where typing goes when the page gets the focus: the note or the folder being written, else the input
 let last = null;
 addEventListener('focusin', (e) => { last = e.target; });
-const focusField = () => { (last && last.isConnected && last.matches('textarea, .folder input') && last.value ? last : $('new')).focus(); };
+// on a tablet the focus opens the keyboard, so only a finger sets it
+const focusField = () => { if (!DEVICE) (last && last.isConnected && last.matches('textarea, .folder input') && last.value ? last : $('new')).focus(); };
 addEventListener('focus', focusField);
 
 // a page that agterm brought back has a used code; it stays blank for a moment, because its row is replaced
-if (secret || code) poll();
+if (DEVICE || secret || code) poll();
+// a tablet that wakes up shows what is true now, and not at the next look
+if (DEVICE) document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 setTimeout(() => { waited = true; if (document.body.hidden) setOnline(false, $('offline').textContent); }, 4000);
 </script>
 </body>

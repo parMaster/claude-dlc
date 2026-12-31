@@ -27,6 +27,17 @@ func (b *sandbox) add(st *store, key string) int64 {
 	return id
 }
 
+// addOld makes a store of an older version with one task in it.
+func (b *sandbox) addOld(version int) {
+	b.Helper()
+	st := b.store(migrations()[:version])
+	// addTask also writes to the drafts, whose table had another form
+	b.ok(st.write(b.Context(), func(tx *sql.Tx) error {
+		_, err := insertTask(b.Context(), tx, "a", "t", "web")
+		return err
+	}))
+}
+
 func (b *sandbox) snapshot(st *store) *snapshot {
 	b.Helper()
 	snap, err := st.snapshot(b.Context())
@@ -141,7 +152,7 @@ func TestAnOlderStoreMovesUp(t *testing.T) {
 
 func TestAnAgentOfVersion2CanStillReport(t *testing.T) {
 	b := newSandbox(t)
-	b.add(b.store(migrations()[:2]), "a")
+	b.addOld(2)
 	b.sql("INSERT INTO starts (task, agent, session, pane, created, used) VALUES (1, 'claude', 's', 'p', 1, 2)",
 		`INSERT INTO reports (task, start, kind, stage, text, answers, recommended, created)
 			VALUES (1, 1, 'stage', 'planning', 'Before', '[]', -1, 3)`)

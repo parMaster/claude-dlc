@@ -133,7 +133,7 @@ func (s *store) addMessage(ctx context.Context, d draftedMessage) (session, pane
 			return err
 		}
 		if d.typed {
-			if _, err := tx.ExecContext(ctx, "DELETE FROM drafts WHERE name = ?", fmt.Sprintf("reply:%d", d.task)); err != nil {
+			if err := forgetDraft(ctx, tx, fmt.Sprintf("reply:%d", d.task)); err != nil {
 				return err
 			}
 		}

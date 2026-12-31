@@ -314,7 +314,7 @@ func TestTheReportOfANestedRunKeepsTheConversation(t *testing.T) {
 
 func TestAnOpenQuestionOfVersion3StaysOpen(t *testing.T) {
 	b := newSandbox(t)
-	b.add(b.store(migrations()[:3]), "a")
+	b.addOld(3)
 	b.sql("UPDATE tasks SET state = 'needs'",
 		"INSERT INTO starts (task, agent, session, pane, created, used) VALUES (1, 'claude', 's', 'p', 1, 2)",
 		`INSERT INTO reports (task, start, kind, stage, text, answers, recommended, created) VALUES (1, 1, 'need', '', 'Go?', '[]', -1, 3)`)

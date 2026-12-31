@@ -263,7 +263,7 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 
 ### Iteration 5b: The list on a tablet
 - **Tickets:** T27
-- **Status:** not started
+- **Status:** done
 - **Grouping rationale:** Ungrouped, stands alone.
 - **What you get:** The list opens in a tablet's browser over the VPN that both devices are already in. Adding and starting tasks, answers, permission prompts and `webrev` reviews all work there, without touching agterm. agterm still runs on the computer, because the sessions live in it.
 - **Done when:** on the tablet, a task goes from capture through a question, a permission prompt and a review to done, and a device that was not paired gets nothing.
@@ -350,3 +350,4 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 - 2026-12-30: Iteration 5 (Prompts and reviews in the hub) kicked off for planning. The test it asked for succeeded: a `PermissionRequest` hook reads and answers prompts, so no keys are typed into a session.
 - 2026-12-30: Iteration 5 done: `taskhub` 0.7.0 takes answers to permission prompts and opens reviews from the list. It needs agterm plugin 4.8.0. Prompts and a review were tried live in two separate tasks.
 - 2026-12-31: Iteration 5b (the list on a tablet, T27) added as the next one, and kicked off for planning.
+- 2026-12-31: Iteration 5b done: `taskhub` 0.8.0 opens the list for paired devices over a VPN. It needs agterm plugin 4.9.0. A question and a review were answered live on an iPad; a permission prompt was not tried there yet.
