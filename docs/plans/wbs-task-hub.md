@@ -59,6 +59,7 @@ later: router (a small Claude session) decides where your text goes
 | T24 | Report command `plan`: the steps of a task, and which one it is at |
 | T25 | Take the project from the folder |
 | T26 | Command `add`: a Claude session puts a task on the list |
+| T27 | Open the list on a tablet over the user's VPN |
 
 ## Chunking Decision
 
@@ -260,6 +261,22 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
   - This covers Claude Code prompts only. Codex has its own dialogs and log format.
 - **INVEST notes:** needs iteration 3. T9 rests on an untested technique, so its size is uncertain until that test is done.
 
+### Iteration 5b: The list on a tablet
+- **Tickets:** T27
+- **Status:** not started
+- **Grouping rationale:** Ungrouped, stands alone.
+- **What you get:** The list opens in a tablet's browser over the VPN that both devices are already in. Adding and starting tasks, answers, permission prompts and `webrev` reviews all work there, without touching agterm. agterm still runs on the computer, because the sessions live in it.
+- **Done when:** on the tablet, a task goes from capture through a question, a permission prompt and a review to done, and a device that was not paired gets nothing.
+- **Watch for:**
+  - Whoever opens the page can start agents and approve commands. Being in the VPN is not enough: pair each device once, for example with a QR code, and let the user revoke it.
+  - Off by default. When on, listen on 127.0.0.1 and the VPN's address only, never on all addresses. The VPN may be down when the server starts, and its address can change.
+  - The secret changes with each start of the server, so pairing needs something that survives a restart. Store it like a password.
+  - The checks of `Host` and `Origin` must accept the VPN's address, and nothing wider.
+  - The VPN encrypts the traffic, but the browser still sees plain HTTP. Some browser features, such as the clipboard, may be missing there.
+  - Reviews open in an agterm row today, from a file that needs agterm to submit and to close. "Open" on a session has nothing to show on a tablet.
+  - The page was built for a mouse and a keyboard. Check touch, the on-screen keyboard and a page that wakes up after sleep.
+- **INVEST notes:** needs iteration 5. If the plan grows too big, move reviews out, not pairing.
+
 ### Iteration 6: Many repos at once
 - **Tickets:** T11, T12
 - **Status:** not started
@@ -307,7 +324,7 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 
 ## Out of scope
 
-- A phone version.
+- A phone version. A tablet is covered by iteration 5b.
 - Answering Codex permission prompts from the hub.
 - Jira integration. It is postponed until after this epic.
 - GitLab and chat tools as sources of tasks.
@@ -332,3 +349,4 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 - 2026-12-30: Iteration 3 done: `taskhub` 0.6.0 delivers answers and other texts from the page to the agent. It needs agterm plugin 4.7.0.
 - 2026-12-30: Iteration 5 (Prompts and reviews in the hub) kicked off for planning. The test it asked for succeeded: a `PermissionRequest` hook reads and answers prompts, so no keys are typed into a session.
 - 2026-12-30: Iteration 5 done: `taskhub` 0.7.0 takes answers to permission prompts and opens reviews from the list. It needs agterm plugin 4.8.0. Prompts and a review were tried live in two separate tasks.
+- 2026-12-31: Iteration 5b (the list on a tablet, T27) added as the next one, and kicked off for planning.
