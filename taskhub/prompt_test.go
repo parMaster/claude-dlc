@@ -260,6 +260,97 @@ func TestOpenGivesThePromptOfASubagentBack(t *testing.T) {
 	equal(t, "open", b.open(), []int64{1})
 }
 
+// askedByCodex is the event of a prompt of Codex, and usedByCodex the end of that tool.
+func askedByCodex(tool, command string) object {
+	input := object{"command": command}
+	if tool == bashTool {
+		input["description"], input["sandbox_permissions"] = "May I look?", "require_escalated"
+	}
+	return object{"hook_event_name": "PermissionRequest", "session_id": "c1", "turn_id": "t", "cwd": "/elsewhere", "tool_name": tool,
+		"tool_input": input, "permission_suggestions": []json.RawMessage{json.RawMessage(viewRule)}}
+}
+
+func usedByCodex(tool, command string) object {
+	return object{"hook_event_name": eventToolDone, "session_id": "c1", "turn_id": "t", "tool_name": tool,
+		"tool_input": object{"command": command}}
+}
+
+func TestAPromptOfCodexIsAnsweredInTheList(t *testing.T) {
+	const patch = "*** Begin Patch\n*** Add File: /elsewhere/a\n+x\n*** End Patch"
+	for _, c := range []struct{ tool, command, title string }{
+		{bashTool, "git fetch --tags", "Run a command: May I look?"}, {patchTool, patch, "Change files"},
+	} {
+		t.Run(c.tool, func(t *testing.T) {
+			b := newWriterOf(t, codex)
+			hook := b.ask(askedByCodex(c.tool, c.command))
+			p := b.task().Agent.Prompts[0]
+			equal(t, "the card", []any{p.Title, p.Shows, p.Always}, []any{c.title, []shown{{"", c.command}}, []string{}})
+			b.post(b.info, "/api/prompt", object{"prompt": 1, "as": answerOnce})
+			equal(t, "allowed", hook.said(), `{"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}`)
+			b.note(usedByCodex(c.tool, c.command))
+
+			hook = b.ask(askedByCodex(c.tool, c.command))
+			b.post(b.info, "/api/prompt", object{"prompt": 2, "as": answerRefuse, "text": "not now"})
+			equal(t, "refused", strings.Contains(hook.said(), refusedInList+" They wrote: not now"), true)
+
+			// it was allowed in the session, where the end of the tool is all that TaskHub hears
+			hook = b.ask(askedByCodex(c.tool, c.command))
+			b.post(b.info, "/api/open", object{"task": 1})
+			equal(t, "given back", []any{hook.said(), b.task().Agent.Prompts[0].State}, []any{"", promptInSession})
+			b.note(usedByCodex(c.tool, "another"))
+			equal(t, "after another tool", b.open(), []int64{3})
+			b.note(usedByCodex(c.tool, c.command))
+			equal(t, "after the tool", b.open(), []int64{})
+		})
+	}
+}
+
+func TestWhatSettlesAPromptOfCodex(t *testing.T) {
+	for name, event := range map[string]object{
+		"stop":      {"hook_event_name": "Stop", "session_id": "c1", "turn_id": "t"},
+		"interrupt": {"hook_event_name": "Interrupt", "session_id": "c1", "turn_id": "t"},
+		"a prompt":  {"hook_event_name": "UserPromptSubmit", "session_id": "c1", "turn_id": "t", "prompt": "go on"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newWriterOf(t, codex)
+			hook := b.ask(askedByCodex(bashTool, "ls"))
+			if name == "a prompt" {
+				_, out, err := b.report(toJSON(t, event), "deliver", deliverWorking)
+				equal(t, "output", out+err, "")
+			} else {
+				b.note(event)
+			}
+			equal(t, "the hook's output", hook.said(), "")
+			equal(t, "open", b.open(), []int64{})
+		})
+	}
+	// Esc ends the hook without a signal that it could catch
+	b := newWriterOf(t, codex)
+	b.ok(b.ask(askedByCodex(bashTool, "ls")).cmd.Process.Kill())
+	b.wait("the look of the server", func() bool { return len(b.open()) == 0 })
+}
+
+func TestWithoutAServerTheSessionOfCodexAsks(t *testing.T) {
+	b := newWriterOf(t, codex)
+	hook := b.ask(askedByCodex(bashTool, "ls"))
+	b.post(b.info, "/api/stop", nil)
+	b.wantFree(b.hub.lockWait)
+	equal(t, "after the server went away", hook.said(), "")
+	code, out, _ := b.report(toJSON(t, askedByCodex(bashTool, "ls -l")), "prompt")
+	equal(t, "without a server", []any{code, out}, []any{0, ""})
+	b.info, _ = b.start()
+	p := b.task().Agent.Prompts
+	equal(t, "states", []string{p[0].State, p[1].State}, []string{promptInSession, promptInSession})
+
+	// one that is only replaced takes no prompt away
+	hook = b.ask(askedByCodex(bashTool, "ls -a"))
+	b.post(b.info, "/api/stop", nil)
+	b.wantFree(b.hub.lockWait)
+	b.info, _ = b.start()
+	time.Sleep(serverPoll + serverPoll/2)
+	equal(t, "after a restart", hook.waits(), true)
+}
+
 func TestOnlyAClickAllows(t *testing.T) {
 	b := newWriter(t)
 	hook := b.ask(asked("npm view a", ""))
@@ -408,7 +499,7 @@ func TestAStoreOfVersion4MovesUp(t *testing.T) {
 	b.sql(`INSERT INTO starts (task, agent, session, pane, created, used, known, conversation)
 		VALUES (1, 'claude', 's', 'p', 1, 2, 'c1', 'c1')`)
 	st := b.store(migrations())
-	_, err := st.addReport(t.Context(), "s", "p", "c1", &report{Kind: kindStage, Stage: "planning", Text: "Going on"})
+	_, err := st.addReport(t.Context(), "s", "p", speaker{claude, "c1"}, &report{Kind: kindStage, Stage: "planning", Text: "Going on"})
 	b.ok(err)
 	p, err := newPrompt(&turnEvent{Tool: bashTool, Input: json.RawMessage(`{"command": "ls"}`)}, process{})
 	b.ok(err)

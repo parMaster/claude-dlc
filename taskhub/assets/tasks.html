@@ -93,7 +93,8 @@ textarea:focus { border-color: var(--accent); }
 .answers .act { text-align: left; color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; }
 .answers .act:hover { border-color: var(--accent); } .answers .rec { border-color: var(--needs); }
 .answers span { margin-left: 10px; font-size: 12px; color: var(--needs); }
-.card > .act + .act { margin-left: 6px; } .over { margin: 0 0 12px; }
+.card > .act + .act, .over .act + .act { margin-left: 6px; } .over { margin: 0 0 12px; }
+.start-line { display: flex; flex-wrap: wrap; gap: 6px; } .start-line .act + .act { margin-left: 0; } .start-line select { max-width: 100%; }
 .card .name { margin-top: 6px; font-size: 12px; color: var(--muted); }
 .card pre { margin: 4px 0 8px; padding: 6px 10px; border-left: 2px solid var(--rule); color: var(--fg); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 .card .choices { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; } .choices .act { color: var(--fg); text-align: left; overflow-wrap: anywhere; }
@@ -340,9 +341,45 @@ const once = async (t, run) => { if (under.has(t.id)) return; under.add(t.id); t
 const openSession = (t) => once(t, () => act('/api/open', {task: t.id}));
 const closeSession = (t) => once(t, async () => { if (await act('/api/close', {task: t.id})) toast('The session of #' + t.id + ' is closed.'); });
 const closeLine = (t) => { const line = el('div', 'over'); line.append(btn('act', 'Close the session', () => closeSession(t))); return line; };
-const startAgent = (t) => data.folders[t.project] ? once(t, () => act('/api/start', {task: t.id})) : askFolder(t, true);
+const AGENTS = {claude: 'Claude', codex: 'Codex'};
+// what is picked for the next Codex of a task; '' is what Codex's own settings say
+const picked = new Map();
+const pickOf = (t) => picked.get(t.id) || {model: '', effort: ''};
+const launch = async (t, agent) => { if (await act('/api/start', {task: t.id, agent, ...(agent === 'codex' ? pickOf(t) : {})})) picked.delete(t.id); };
+const startAgent = (t, agent) => data.folders[t.project] ? once(t, () => launch(t, agent)) : askFolder(t, agent);
+const canStart = (t) => t.state !== 'done' && !(t.agent && t.agent.open && !gone(t));
+// Codex lists its models itself. Without the list there are no pickers, and Codex starts with its own settings.
+let models = null, modelsAt = 0;
+const MODELS_LIFE = H;
+const loadModels = async () => {
+  if (Date.now() / 1000 - modelsAt < MODELS_LIFE) return;
+  modelsAt = Date.now() / 1000;
+  // after a failure it asks again in a minute
+  try { models = await call('/api/models'); draw(); } catch { modelsAt -= MODELS_LIFE - MIN; }
+};
+const picker = (label, options, value, change) => {
+  const list = el('select', 'act'); list.title = label; list.setAttribute('aria-label', label);
+  for (const [id, text] of options) { const option = el('option', '', text); option.value = id; list.append(option); }
+  list.value = value; list.onchange = () => change(list.value);
+  return list;
+};
+const startLine = (t) => {
+  const line = el('div', 'over start-line'), pick = pickOf(t);
+  line.append(...Object.entries(AGENTS).map(([agent, name]) => btn('act', 'Start ' + name, () => startAgent(t, agent))));
+  if (!models || !models.models.length) return line;
+  const find = (id) => models.models.find((m) => m.id === id), own = find(models.model), model = pick.model ? find(pick.model) : own;
+  const choose = (next) => {
+    const levels = (next.model ? find(next.model) : own)?.efforts || [];
+    // another model may not know the level
+    picked.set(t.id, {...next, effort: levels.includes(next.effort) ? next.effort : ''}); draw();
+  };
+  line.append(picker('Model of Codex, for this task only',[['', own ? own.name + ' (default)' : models.model || 'default model'], ...models.models.map((m) => [m.id, m.name])], pick.model, (id) => choose({...pick, model: id})));
+  if (model && model.efforts.length) line.append(picker('Thinking level of Codex, for this task only',[['', models.effort ? models.effort + ' (default)' : 'default level'], ...model.efforts.map((level) => [level, level])], pick.effort, (level) => choose({...pick, effort: level})));
+  return line;
+};
 
 // the folder fields that are open, by task; what is typed there stays when the task is closed and opened again
+// `starts` is the agent that starts once the folder is known, or null
 const asking = new Map();
 const askFolder = async (t, starts) => {
   const ask = {starts, text: starts ? '' : data.folders[t.project] || '', picks: el('div', 'picks')};
@@ -357,7 +394,7 @@ const NO_PROJECT = 'general';
 const folderForm = (t, ask) => {
   // a new project keeps the name that the user gave it; any other task goes where its folder belongs
   const named = ask.starts && t.project !== NO_PROJECT;
-  const card = el('div', 'card'), form = el('form', 'folder'), field = ask.field = el('input'), go = el('button', 'act', ask.starts ? 'Start' : 'Save');
+  const card = el('div', 'card'), form = el('form', 'folder'), field = ask.field = el('input'), go = el('button', 'act', ask.starts ? 'Start ' + AGENTS[ask.starts] : 'Save');
   field.placeholder = '~/path/to/' + (named ? t.project : 'repo'); field.value = ask.text; field.autocomplete = 'off'; field.spellcheck = false;
   field.oninput = () => { ask.text = field.value; };
   form.append(field, go, btn('act', 'Cancel', () => { asking.delete(t.id); draw(); }));
@@ -368,13 +405,13 @@ const folderForm = (t, ask) => {
       if (!moved) return;
       asking.delete(t.id); draw();
       if (moved.project !== t.project) toast('#' + t.id + ' is now in ' + moved.project);
-      if (ask.starts) await act('/api/start', {task: t.id});
+      if (ask.starts) await launch(t, ask.starts);
     });
   };
   card.append(el('div', 'head', named ? 'Where is the project "' + t.project + '"? Asked once.' : 'Which folder is this task for?'), form, ask.picks);
   return card;
 };
-const folderLine = (t, folder) => { const line = el('div', 'lives', folder || 'no folder'); line.append(btn('', folder ? 'change' : 'set', () => askFolder(t, false))); return line; };
+const folderLine = (t, folder) => { const line = el('div', 'lives', folder || 'no folder'); line.append(btn('', folder ? 'change' : 'set', () => askFolder(t, null))); return line; };
 
 // what the row shows: an open prompt or review needs the user in every state, and leaves the state itself alone
 const shownState = (t) => t.calls ? 'needs' : t.state;
@@ -388,11 +425,14 @@ const slow = (m) => m.state === 'waiting' && Date.now() / 1000 - m.created > SLO
 const about = (t) => asks(t) && !answered(t) ? {question: t.agent.question, answer: true} : {question: t.agent.asked, answer: false};
 // how the last turn ended without a report
 const ENDINGS = {silent: 'stopped without a report', error: 'stopped on an error', interrupted: 'interrupted', gone: 'the agent is gone', cleared: 'the conversation was cleared', background: 'in the background'};
+const endingText = (t) => t.agent.ending.kind === 'unstarted' ? agentName(t) + ' has not begun' : ENDINGS[t.agent.ending.kind];
+// Codex keeps a queued ring back after an interruption
+const heldBack = (t, m) => Boolean(m.state === 'waiting' && t.agent && t.agent.name === 'codex' && t.agent.ending && t.agent.ending.kind === 'interrupted');
 const gone = (t) => Boolean(t.agent && t.agent.ending && t.agent.ending.kind === 'gone');
 // a session can only be shown in agterm
 const sessionButton = (t, text) => DEVICE ? el('span', 'hint', 'Answer this on the Mac.') : btn('act', text, () => openSession(t));
 const endCard = (t) => {
-  const e = t.agent.ending, text = ENDINGS[e.kind], card = el('div', t.state === 'needs' ? 'card ask' : 'card'), head = el('div', 'head', text[0].toUpperCase() + text.slice(1) + ', '), time = el('span');
+  const e = t.agent.ending, text = endingText(t), card = el('div', t.state === 'needs' ? 'card ask' : 'card'), head = el('div', 'head', text[0].toUpperCase() + text.slice(1) + ', '), time = el('span');
   time.dataset.at = e.at; head.append(time); card.append(head);
   if (e.text) { const said = el('p'); said.append(linked(e.text)); card.append(said); }
   if (!DEVICE && t.agent.open && e.kind !== 'background') card.append(btn('act', 'Open the session', () => openSession(t)));
@@ -440,14 +480,16 @@ const promptCard = (t, p) => {
   const allow = p.long ? [] : [btn('act', 'Allow once', () => answerPrompt(t, p, 'once'))];
   if (!p.long && p.always.length) allow.push(btn('act', 'Always allow: ' + p.always.join(', '), () => answerPrompt(t, p, 'always')));
   choices.append(...allow, btn('act', 'Refuse', () => answerPrompt(t, p, 'refuse')));
-  if (p.long || (p.subagent && !DEVICE)) choices.append(inSession());
+  // while the prompt waits here, the session shows nothing of it
+  const hidden = !DEVICE && (p.subagent || t.agent.name === 'codex');
+  if (p.long || hidden) choices.append(inSession());
   const name = 'prompt:' + p.id, why = el('textarea');
   // an allowed tool takes no text along, and a text must not get lost with a click
   const follow = () => allow.forEach((b) => { b.disabled = Boolean(why.value.trim()); });
   why.placeholder = 'Say why, or what to do instead'; why.value = drafts[name] || ''; follow();
   why.oninput = () => { typed(name, why.value); follow(); };
   why.onkeydown = (e) => { if (e.key === 'Enter' && e.metaKey && !e.isComposing && why.value.trim()) { e.preventDefault(); answerPrompt(t, p, 'refuse'); } };
-  card.append(choices, why, el('div', 'hint', 'A text goes with "Refuse"' + (DEVICE ? '.' : ', also with ⌘Enter.') + (allow.length > 1 ? ' "Always allow" is saved ' + p.saved.join(' and ') + '.' : '') + (p.long ? ' This is too long to be shown in full, so allow it in the session.' : '') + (p.subagent && !DEVICE ? ' The session shows this only after you open it from here.' : '')));
+  card.append(choices, why, el('div', 'hint', 'A text goes with "Refuse"' + (DEVICE ? '.' : ', also with ⌘Enter.') + (allow.length > 1 ? ' "Always allow" is saved ' + p.saved.join(' and ') + '.' : '') + (p.long ? ' This is too long to be shown in full, so allow it in the session.' : '') + (hidden ? ' The session shows this prompt only after "Open the session".' : '')));
   return card;
 };
 const reviewCard = (t, r) => {
@@ -481,15 +523,16 @@ const textCard = (t, m) => {
   const head = el('div', 'head', back ? 'Not delivered: ' + m.reason + ', ' : slow(m) ? 'Not picked up yet, ' : m.state === 'waiting' ? 'On its way, ' : 'You wrote, ');
   time.dataset.at = m.created; head.append(time);
   card.append(head, el('p', '', m.text));
+  if (heldBack(t, m)) card.append(el('div', 'hint', 'Codex was interrupted, so it takes this with your next prompt in its session.'));
   if (back) {
     const away = (as) => once(t, () => act('/api/put-away', {message: m.id, as}));
     if (t.agent.reachable) card.append(btn('act', 'Send it now', () => write(t, {...about(t), text: m.text, message: m.id})));
     card.append(btn('act', 'Keep as a note', () => away('noted')), btn('act', 'Drop', () => away('dropped')));
-  } else if (!DEVICE && slow(m) && t.agent.open) card.append(btn('act', 'Open the session', () => openSession(t)));
+  } else if (!DEVICE && (slow(m) || heldBack(t, m)) && t.agent.open) card.append(btn('act', 'Open the session', () => openSession(t)));
   return card;
 };
 const resultCard = (r) => { const card = el('div', 'card result'), text = el('p'); text.append(linked(r.text)); card.append(el('div', 'head', 'Result'), text); return card; };
-const agentButton = (t) => t.agent && t.agent.open && (!gone(t) || t.state === 'done') ? DEVICE ? el('span') : btn('go', 'Open', () => openSession(t)) : t.state === 'done' ? el('span') : btn('go start', 'Start', () => startAgent(t));
+const agentButton = (t) => canStart(t) ? btn('go start', 'Start', () => startAgent(t, 'claude')) : t.agent && t.agent.open && !DEVICE ? btn('go', 'Open', () => openSession(t)) : el('span');
 const said = (t) => {
   if (!t.agent || shownState(t) === 'done') return null;
   const r = t.agent.last, e = t.agent.ending, p = t.agent.plan, line = el('span', 'said'), [prompt] = t.agent.prompts, [review] = t.agent.reviews;
@@ -502,7 +545,7 @@ const said = (t) => {
   const step = p ? [el('span', 'step', 'step ' + p.current + ' of ' + p.steps.length)] : [];
   if (unsent(t).length) line.append(el('b', '', 'your text is on its way'), unsent(t)[0].text);
   else if (asks(t)) line.append(r.text);
-  else if (e) line.append(el('b', '', ENDINGS[e.kind]), ...step, e.text);
+  else if (e) line.append(el('b', '', endingText(t)), ...step, e.text);
   else if (r) line.append(el('b', '', r.kind === 'need' ? (answered(t) ? 'answered' : 'asked') : r.kind === 'finish' ? 'finished' : r.stage), ...step, r.text);
   else if (p) line.append(...step, p.steps[p.current - 1]);
   else if (t.agent.open) line.append(el('b', '', 'starting'), t.agent.name);
@@ -519,7 +562,7 @@ const detail = (t) => {
     const saveNote = () => { if (a.value.trim()) submit(name, a, '/api/note', {task: t.id, text: a.value}); };
     a.onkeydown = (e) => { if (e.key === 'Enter' && e.metaKey && !e.isComposing && a.value.trim()) { e.preventDefault(); saveNote(); } };
     const reply = 'reply:' + t.id, send = el('div'), b = el('textarea');
-    b.placeholder = 'Write to ' + (t.agent ? t.agent.name[0].toUpperCase() + t.agent.name.slice(1) : 'the agent'); b.value = drafts[reply] || '';
+    b.value = drafts[reply] || '';
     // the text belongs to what the page showed when it was begun, also when a new question comes in while it is written
     let to = null;
     const now = () => about(data.tasks.find((other) => other.id === t.id));
@@ -547,12 +590,15 @@ const detail = (t) => {
     Object.assign(folder, {ask, path});
     if (!same) folder.replaceChildren(...(ask ? [folderForm(t, ask)] : [folderLine(t, path)]));
   }
+  // the next session of a task may have another agent
+  send.firstChild.placeholder = 'Write to ' + (t.agent ? agentName(t) : 'the agent');
   drawCalls(t, calls, send.firstChild);
   send.hidden = !(t.agent && (t.agent.reachable || send.firstChild.value));
-  const sign = JSON.stringify([t.agent, t.state, t.messages, t.messages.map(slow)]);
+  if (canStart(t)) loadModels();
+  const sign = JSON.stringify([t.agent, t.state, t.messages, t.messages.map(slow), canStart(t) && [models, pickOf(t)]]);
   if (cards.dataset.sign !== sign) {
     cards.dataset.sign = sign;
-    cards.replaceChildren(...(t.state === 'done' && t.agent && t.agent.open ? [closeLine(t)] : []), ...(asks(t) ? [askCard(t)] : []), ...(t.agent && t.agent.ending && t.state !== 'done' ? [endCard(t)] : []));
+    cards.replaceChildren(...(canStart(t) ? [startLine(t)] : []), ...(t.state === 'done' && t.agent && t.agent.open ? [closeLine(t)] : []), ...(asks(t) ? [askCard(t)] : []), ...(t.agent && t.agent.ending && t.state !== 'done' ? [endCard(t)] : []));
     more.replaceChildren(...t.messages.map((m) => textCard(t, m)),
       ...(t.agent && t.agent.plan ? [stepsCard(t)] : []), ...(t.agent && t.agent.result ? [resultCard(t.agent.result)] : []));
   }

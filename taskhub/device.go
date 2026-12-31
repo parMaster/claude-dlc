@@ -387,7 +387,7 @@ func (s *server) answerDevice(r *http.Request) (any, error) {
 		}
 		return s.write(r)
 	}
-	if r.URL.Path != "/api/tasks" && r.URL.Path != "/api/suggestions" {
+	if !slices.Contains([]string{"/api/tasks", "/api/suggestions", "/api/models"}, r.URL.Path) {
 		return nil, refusal{"not from a device", http.StatusForbidden}
 	}
 	return s.read(r)

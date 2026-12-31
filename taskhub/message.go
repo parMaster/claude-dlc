@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf16"
 )
 
@@ -17,12 +18,15 @@ const (
 	maxDelivery = 9500
 	// This much of a question is repeated above its answer.
 	maxQuoted = 300
+	// Codex may have to start its shared server before it takes a ring.
+	queueTimeout = 30 * time.Second
 
 	// The first words of every text that the agent gets from TaskHub.
 	messageLabel = "[TaskHub]"
 	// The mailbox only rings. The plugin knows a ring by its first words; an older one shows it to the agent.
 	// The words in brackets stay as they are, because the plugin updates separately and looks for exactly these.
-	ring = "[task list ring] The user wrote a text for this session in TaskHub. " +
+	ringMark = "[task list ring]"
+	ring     = ringMark + " The user wrote a text for this session in TaskHub. " +
 		"If you can read this, the agterm plugin is too old to deliver it. Ask the user to update the plugin."
 
 	errNoSession = userError("This task has no session yet.")
@@ -43,8 +47,11 @@ const (
 	deliverIdle = "idle"
 	// A turn was stopped by the user or by an error; only a later text may wake the agent.
 	deliverStopped = "stopped"
-	// A hook asks in the middle of a turn, with its JSON as input.
+	// A hook asks in the middle of a turn, with its JSON as input. For Codex it also asks when a prompt comes in.
 	deliverWorking = "working"
+
+	eventBegin  = "SessionStart"
+	eventPrompt = "UserPromptSubmit"
 )
 
 // message is a text of the user for the agent of a task.
@@ -74,9 +81,9 @@ type draftedMessage struct {
 	typed bool
 }
 
-// receiver is what decides whether a text may still go to the agent of a start.
+// receiver is what decides whether a text may still go to the agent of a start, and where to ring for it.
 type receiver struct {
-	session, pane string
+	agent, session, pane string
 	// known is the conversation that knows the task, and conversation the one that runs now
 	known, conversation string
 	// question is the open one, and asked the newest one
@@ -86,11 +93,11 @@ type receiver struct {
 
 func receiverOf(ctx context.Context, tx *sql.Tx, start int64) (receiver, error) {
 	var r receiver
-	err := tx.QueryRowContext(ctx, `SELECT session, pane, known, conversation, question, ending = 'gone',
+	err := tx.QueryRowContext(ctx, `SELECT agent, session, pane, known, conversation, question, ending = 'gone',
 		coalesce((SELECT max(id) FROM reports WHERE start = starts.id AND kind = 'need'), 0),
 		id = (SELECT max(id) FROM starts newer WHERE newer.task = starts.task AND newer.session != '')
 		FROM starts WHERE id = ?`, start).
-		Scan(&r.session, &r.pane, &r.known, &r.conversation, &r.question, &r.gone, &r.asked, &r.newest)
+		Scan(&r.agent, &r.session, &r.pane, &r.known, &r.conversation, &r.question, &r.gone, &r.asked, &r.newest)
 	return r, err
 }
 
@@ -116,16 +123,17 @@ func (r *receiver) refuses(m *message) string {
 // length counts like Claude Code and the page do.
 func length(text string) int { return len(utf16.Encode([]rune(text))) }
 
-// addMessage saves a text for the agent. It returns the pane to ring, whose session is "" when there is nothing to ring for.
-func (s *store) addMessage(ctx context.Context, d draftedMessage) (session, pane string, err error) {
+// addMessage saves a text for the agent. It returns the receiver to ring for, or nil when there is nothing to ring for.
+func (s *store) addMessage(ctx context.Context, d draftedMessage) (*receiver, error) {
 	d.text = strings.TrimSpace(d.text)
 	if d.key == "" || d.text == "" {
-		return "", "", badRequestError("the text or its key is missing")
+		return nil, badRequestError("the text or its key is missing")
 	}
 	if n := length(d.text); n > maxMessage {
-		return "", "", userError(fmt.Sprintf("The text has %d characters, and the most is %d.", n, maxMessage))
+		return nil, userError(fmt.Sprintf("The text has %d characters, and the most is %d.", n, maxMessage))
 	}
-	err = s.write(ctx, func(tx *sql.Tx) error {
+	var found *receiver
+	err := s.write(ctx, func(tx *sql.Tx) error {
 		if err := needTask(ctx, tx, d.task); err != nil {
 			return err
 		}
@@ -152,10 +160,13 @@ func (s *store) addMessage(ctx context.Context, d draftedMessage) (session, pane
 			return nil
 		}
 		to, err := receiverOf(ctx, tx, waiting[i].start)
-		session, pane = to.session, to.pane
+		found = &to
 		return err
 	})
-	return session, pane, err
+	if err != nil {
+		return nil, err
+	}
+	return found, nil
 }
 
 // insertMessage returns the number of the new text. A repeated key returns the text it made the first time.
@@ -279,11 +290,13 @@ func (m *message) forAgent(ctx context.Context, tx *sql.Tx, taskID int64) (strin
 // It is one transaction, so two receivers never get the same text.
 func (s *store) takeMessages(ctx context.Context, session, pane, conversation, how string) (string, error) {
 	var texts []string
+	var last string
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		own, err := inPane(ctx, tx, session, pane)
 		if err != nil {
 			return err
 		}
+		last = reminder(own.agent)
 		if _, err := noteConversation(ctx, tx, own, conversation, false); err != nil {
 			return err
 		}
@@ -295,7 +308,7 @@ func (s *store) takeMessages(ctx context.Context, session, pane, conversation, h
 		if err != nil {
 			return err
 		}
-		left := maxDelivery - length(reminder())
+		left := maxDelivery - length(last)
 		for _, m := range waiting {
 			if how == deliverStopped && (halted == 0 || m.Created <= halted) {
 				continue
@@ -319,12 +332,16 @@ func (s *store) takeMessages(ctx context.Context, session, pane, conversation, h
 		return "", err
 	}
 	// an agent whose conversation was compacted may have lost the form, and any other one asks for permission
-	return strings.Join(texts, "\n\n") + "\n\n" + reminder(), nil
+	return strings.Join(texts, "\n\n") + "\n\n" + last, nil
 }
 
-func reminder() string {
-	return messageLabel + " Report a stage when you go on. " + reportForm(kindStage) +
+func reminder(name string) string {
+	text := messageLabel + " Report a stage when you go on. " + reportForm(kindStage) +
 		". The commands need and finish take their text the same way."
+	if name == codex {
+		text += " Ask for escalated permissions at once for each of them."
+	}
+	return text
 }
 
 func markDelivered(ctx context.Context, tx *sql.Tx, own running, m *message) error {
@@ -348,14 +365,19 @@ func markDelivered(ctx context.Context, tx *sql.Tx, own running, m *message) err
 // noteConversation keeps which conversation runs in the pane of a start, and returns whether it is the one that knows the task.
 // Only an agent whose plugin says when a conversation begins can take texts, so the first one counts at a beginning only.
 func noteConversation(ctx context.Context, tx *sql.Tx, own running, conversation string, begins bool) (bool, error) {
-	var known, last string
+	var known, last, ended string
 	var question int64
-	err := tx.QueryRowContext(ctx, "SELECT known, conversation, question FROM starts WHERE id = ?", own.id).Scan(&known, &last, &question)
+	err := tx.QueryRowContext(ctx, "SELECT known, conversation, question, ending FROM starts WHERE id = ?", own.id).
+		Scan(&known, &last, &question, &ended)
 	if err != nil {
 		return false, err
 	}
-	if known == "" && begins {
+	// every plugin that lets Codex speak here can also deliver to it
+	if known == "" && conversation != "" && (begins || own.agent == codex) {
 		_, err := tx.ExecContext(ctx, "UPDATE starts SET known = ?, conversation = ? WHERE id = ?", conversation, conversation, own.id)
+		if err == nil && ended == endUnstarted {
+			err = forgetEnding(ctx, tx, own, stateLeft)
+		}
 		return true, err
 	}
 	if known == "" || conversation == "" || conversation == last {
@@ -404,43 +426,88 @@ func (h *hub) deliver(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	session, pane, err := ownPane()
-	if err != nil {
+	text, err := takeOwn(ctx, args[0], &e)
+	switch {
+	case text == "" && e.isRing():
+		// The text went back to the user or was taken before. If something failed, it stays on its way.
+		// The ring itself must not cost a turn in any case, and the plugin drops the output of a command that fails.
+		return json.NewEncoder(h.out).Encode(object{"decision": "block", "reason": "TaskHub has nothing new for this session."})
+	case err != nil || text == "":
 		return err
-	}
-	st, err := openOwnStore(ctx)
-	if err != nil {
-		return err
-	}
-	if e.aboutPrompts() {
-		// a prompt that stays open by mistake is no reason to hold the texts back
-		err = st.notePrompts(ctx, session, pane, &e)
-	}
-	var text string
-	// what a subagent is told never reaches the agent itself
-	if e.Subagent == "" {
-		text, err = st.takeMessages(ctx, session, pane, e.Conversation, args[0])
-	}
-	if err := errors.Join(err, st.db.Close()); err != nil || text == "" {
-		return err
-	}
-	if args[0] != deliverWorking {
+	case args[0] != deliverWorking:
 		h.say(text)
 		return nil
 	}
 	return json.NewEncoder(h.out).Encode(object{"hookSpecificOutput": object{"hookEventName": e.Name, "additionalContext": text}})
 }
 
-// ring wakes the receiver in a pane. The text itself stays in the store, where the receiver finds it even without a ring.
-func (s *server) ring(ctx context.Context, session, pane string) {
-	_, _ = agterm(ctx, "msg", "send", ring, "--to", session+":"+pane) //nolint:errcheck // see above
+// takeOwn hands out the texts that wait for the agent of the session that this runs in.
+func takeOwn(ctx context.Context, how string, e *turnEvent) (string, error) {
+	session, pane, err := ownPane()
+	if err != nil {
+		return "", err
+	}
+	st, err := openOwnStore(ctx)
+	if err != nil {
+		return "", err
+	}
+	var text string
+	if how == deliverWorking {
+		text, err = st.takeForHook(ctx, session, pane, e)
+	} else {
+		text, err = st.takeMessages(ctx, session, pane, "", how)
+	}
+	// texts that were taken are marked as delivered, so they must get out
+	if closed := st.db.Close(); text == "" {
+		err = errors.Join(err, closed)
+	}
+	return text, err
+}
+
+// isRing reports whether a prompt came from TaskHub and not from the user.
+func (e *turnEvent) isRing() bool {
+	return e.Name == eventPrompt && strings.HasPrefix(e.Prompt, ringMark)
+}
+
+// takeForHook notes what the event of a hook says, and hands out the texts that wait for the agent that called it.
+func (s *store) takeForHook(ctx context.Context, session, pane string, e *turnEvent) (string, error) {
+	if own, err := s.fromAgent(ctx, session, pane, e); err != nil || !own {
+		return "", err
+	}
+	if e.aboutPrompts() {
+		// a prompt that stays open by mistake is no reason to hold the texts back
+		_ = s.notePrompts(ctx, session, pane, e) //nolint:errcheck // see above
+	}
+	// what a subagent is told never reaches the agent itself
+	if e.Subagent != "" {
+		return "", nil
+	}
+	// a ring that is blocked begins no turn, so it says nothing about how the last one ended
+	if e.Name == eventPrompt && !e.isRing() {
+		if err := s.beginTurn(ctx, session, pane, e.Conversation); err != nil {
+			return "", err
+		}
+	}
+	return s.takeMessages(ctx, session, pane, e.Conversation, deliverWorking)
+}
+
+// ring wakes a receiver. The text itself stays in the store, where the receiver finds it even without a ring.
+func (s *server) ring(ctx context.Context, to *receiver) {
+	if to.agent != codex {
+		_, _ = agterm(ctx, "msg", "send", ring, "--to", to.session+":"+to.pane) //nolint:errcheck // see above
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, queueTimeout)
+	defer cancel()
+	call := "exec codex queue --thread " + shellWord(to.conversation) + " --message " + shellWord(ring)
+	_ = loginShell(ctx, call).Run() //nolint:errcheck // see above
 }
 
 // writeTo saves a text for the agent and answers the page before it rings, because agterm may take a while.
 func (s *server) writeTo(ctx context.Context, d draftedMessage) error {
-	session, pane, err := s.store.addMessage(ctx, d)
-	if err == nil && session != "" {
-		go s.ring(ctx, session, pane)
+	to, err := s.store.addMessage(ctx, d)
+	if to != nil {
+		go s.ring(ctx, to)
 	}
 	return err
 }

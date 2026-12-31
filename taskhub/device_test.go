@@ -103,7 +103,7 @@ func TestOnlyAPairedDeviceGetsAnything(t *testing.T) {
 		for _, path := range slices.Concat(onDevices(), onlyInAgterm(), []string{"/api/nothing"}) {
 			equal(t, "a write to "+path, d.status(stranger, http.MethodPost, path), http.StatusUnauthorized)
 		}
-		for _, path := range []string{"/api/tasks", "/api/suggestions", "/api/server", "/api/devices", "/review/x"} {
+		for _, path := range []string{"/api/tasks", "/api/suggestions", "/api/models", "/api/server", "/api/devices", "/review/x"} {
 			equal(t, "a read of "+path, d.status(stranger, http.MethodGet, path), http.StatusUnauthorized)
 		}
 		// there is nothing to swap for the secret here
@@ -114,6 +114,9 @@ func TestOnlyAPairedDeviceGetsAnything(t *testing.T) {
 		equal(t, "a paired write to "+path, d.status(d.device, http.MethodPost, path), http.StatusForbidden)
 	}
 	equal(t, "a paired read", d.status(d.device, http.MethodGet, "/api/devices"), http.StatusForbidden)
+	if got := d.status(d.device, http.MethodGet, "/api/models"); got == http.StatusForbidden || got == http.StatusUnauthorized {
+		t.Error("a device can't read the models of Codex:", got)
+	}
 	equal(t, "tasks on the device", len(d.tasks(d.device).Tasks), 1)
 
 	inAgterm := d.local

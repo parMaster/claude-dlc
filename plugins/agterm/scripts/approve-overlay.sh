@@ -11,13 +11,24 @@
 #
 # Anything else gets no output, leaving the normal permission flow in charge;
 # this hook never denies.
+#
+# Codex runs the same hook, but it knows no approval there and shows one as a failure, so
+# its calls, which are the ones with a turn_id, get no output either. With `report`,
+# taskhub-turn.sh asks for a PermissionRequest of Codex. Then only the reports and `add`
+# are approved, in the form of that event.
 
-COMMAND=$(jq -r '.tool_input.command // empty')
+MODE=${1:-}
+EVENT=$(cat)
+if [ "$MODE" = report ]; then
+  COMMAND=$(jq -r 'select(.tool_name == "Bash") | .tool_input.command // empty' <<< "$EVENT")
+else
+  COMMAND=$(jq -r 'select(.turn_id == null) | .tool_input.command // empty' <<< "$EVENT")
+fi
 [ -n "$COMMAND" ] || exit 0
 
 # Must be this plugin's script, not any file with the same name.
 ROOT="${CLAUDE_PLUGIN_ROOT:-}"
-[ -n "$ROOT" ] || exit 0
+[ -n "$ROOT" ] || [ "$MODE" = report ] || exit 0
 
 # Strips "<runner> <script path> " in any of its spellings; prints the rest.
 strip_prefix() {
@@ -30,6 +41,10 @@ strip_prefix() {
 }
 
 allow() {
+  if [ "$MODE" = report ]; then
+    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'
+    exit 0
+  fi
   jq -n --arg reason "$1" '{
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
@@ -60,7 +75,20 @@ before_heredoc() {
   printf '%s' "$call"
 }
 
-# mailbox-chat.py: `status`, `status --wait-codex`, or `say --stdin` with a heredoc.
+# An agent's reports on its own task, and `taskhub add` with one folder, plain or in double
+# quotes, which only writes a task down. taskhub checks the name of the stage.
+# `taskhub agent` starts an agent, and no agent has a reason to call it.
+approve_report() {
+  local call plain='[A-Za-z0-9/._~-]+' quoted='"[^"$`\]+"'
+  call=$(before_heredoc "$COMMAND")
+  [[ "$call" =~ ^taskhub\ (stage\ [a-z]+|plan\ [0-9]+|need|finish)$ ]] && allow "TaskHub: report on this session's task"
+  [[ "$call" =~ ^taskhub\ add\ ($plain|$quoted)$ ]] && allow "TaskHub: add a task without starting it"
+  exit 0
+}
+
+[ "$MODE" = report ] && approve_report
+
+# mailbox-chat.py:`status`, `status --wait-codex`, or `say --stdin` with a heredoc.
 if REST=$(strip_prefix python3 mailbox-chat.py); then
   [ "$REST" = status ] && allow "agterm mailbox chat: status of the other pane"
   [ "$REST" = "status --wait-codex" ] && allow "agterm mailbox chat: wait for Codex in the other pane"
@@ -78,16 +106,7 @@ fi
 # TaskHub's own files and show it. Its name is looked up on the PATH, like python3.
 case "$COMMAND" in
   "taskhub setup" | "taskhub open") allow "TaskHub: set up and open it" ;;
-  # An agent's reports on its own task, and `add` with one folder, plain or in double
-  # quotes, which only writes a task down. taskhub checks the name of the stage.
-  # `taskhub agent` starts an agent, and no agent has a reason to call it.
-  "taskhub "*)
-    CALL=$(before_heredoc "$COMMAND")
-    [[ "$CALL" =~ ^taskhub\ (stage\ [a-z]+|plan\ [0-9]+|need|finish)$ ]] && allow "TaskHub: report on this session's task"
-    PLAIN='[A-Za-z0-9/._~-]+' QUOTED='"[^"$`\]+"'
-    [[ "$CALL" =~ ^taskhub\ add\ ($PLAIN|$QUOTED)$ ]] && allow "TaskHub: add a task without starting it"
-    exit 0
-    ;;
+  "taskhub "*) approve_report ;;
 esac
 
 # Spawn scripts: "<cwd>" "<name>" "<prompt file>" ["<flags>"]. The script types

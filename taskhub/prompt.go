@@ -30,6 +30,12 @@ const (
 	askTool  = "AskUserQuestion"
 	planTool = "ExitPlanMode"
 	bashTool = "Bash"
+	// The tool of Codex that changes files. Its command is the whole patch.
+	patchTool = "apply_patch"
+
+	// The waiting command of a Codex looks for the server this often, and gives up after so many looks without one.
+	serverPoll   = 2 * time.Second
+	serverMisses = 3
 
 	refusedInList = messageLabel + " The user refused this in TaskHub."
 
@@ -131,6 +137,16 @@ func digestOf(tool, input string) string {
 
 func isDialog(tool string) bool { return tool == askTool || tool == planTool }
 
+// digest names what the event is about, so that the end of a tool finds the prompt for it.
+func (e *turnEvent) digest(input string) string {
+	var of struct{ Command *string }
+	// Codex says why it asks in the prompt only, so the rest of the input is not the same at the end
+	if e.agent == codex && json.Unmarshal([]byte(input), &of) == nil && of.Command != nil {
+		input = *of.Command
+	}
+	return digestOf(e.Tool, input)
+}
+
 // newPrompt reads what the hook says about a prompt.
 func newPrompt(e *turnEvent, waiter process) (*permission, error) {
 	input, err := canonical(e.Input)
@@ -139,6 +155,10 @@ func newPrompt(e *turnEvent, waiter process) (*permission, error) {
 	}
 	// a mode or a folder stays the choice of the session
 	rules := []json.RawMessage{}
+	if e.agent == codex {
+		// it refuses an answer that changes its rules
+		e.Suggestions = nil
+	}
 	for _, suggestion := range e.Suggestions {
 		var r ruleSet
 		if json.Unmarshal(suggestion, &r) == nil && r.Type == "addRules" && r.Behavior == behaviorAllow && len(r.Rules) > 0 {
@@ -150,7 +170,7 @@ func newPrompt(e *turnEvent, waiter process) (*permission, error) {
 		return nil, err
 	}
 	p := &permission{State: promptOpen, Folder: e.Cwd, Subagent: e.SubagentType, tool: e.Tool, input: input,
-		digest: digestOf(e.Tool, input), agent: e.Subagent, rules: string(kept), waiter: waiter}
+		digest: e.digest(input), agent: e.Subagent, rules: string(kept), waiter: waiter}
 	if p.agent == "" {
 		p.Subagent = ""
 	}
@@ -193,7 +213,7 @@ func isHidden(r rune) bool {
 
 // title says what the agent wants to do.
 func (p *permission) title(description string) string {
-	titles := map[string]string{bashTool: "Run a command", "Write": "Write a file", "Edit": "Change a file",
+	titles := map[string]string{bashTool: "Run a command", patchTool: "Change files", "Write": "Write a file", "Edit": "Change a file",
 		"NotebookEdit": "Change a notebook", "Read": "Read a file", "WebFetch": "Open a web page", "WebSearch": "Search the web",
 		askTool: "A question", planTool: "A plan to approve"}
 	title := cmp.Or(titles[p.tool], "Use "+visible(p.tool))
@@ -215,6 +235,10 @@ func (p *permission) describe() error {
 	if text, ok := fields["description"].(string); ok && p.tool == bashTool {
 		description = text
 		delete(fields, "description")
+	}
+	// every prompt of Codex is about leaving its sandbox, so only another wish is worth a line
+	if fields["sandbox_permissions"] == "require_escalated" {
+		delete(fields, "sandbox_permissions")
 	}
 	p.Title, p.Dialog, p.Long = p.title(description), isDialog(p.tool), length(p.input) > maxInput
 	p.Shows = []shown{}
@@ -240,7 +264,7 @@ func (p *permission) describe() error {
 		p.Shows = append(p.Shows, shown{visible(name), visible(string(letters))})
 		return nil
 	}
-	first := map[string]string{bashTool: "command", planTool: "plan"}[p.tool]
+	first := map[string]string{bashTool: "command", patchTool: "command", planTool: "plan"}[p.tool]
 	if first == "" {
 		first = "file_path"
 	}
@@ -422,7 +446,7 @@ func (s *store) notePrompts(ctx context.Context, session, pane string, e *turnEv
 		if err != nil {
 			return err
 		}
-		digest = digestOf(e.Tool, input)
+		digest = e.digest(input)
 	}
 	return s.write(ctx, func(tx *sql.Tx) error {
 		own, err := inPane(ctx, tx, session, pane)
@@ -439,11 +463,12 @@ func (s *store) notePrompts(ctx context.Context, session, pane string, e *turnEv
 	})
 }
 
-// releasePrompts gives the prompts of subagents back to the session, which shows their dialogs only when no command waits.
+// releasePrompts gives the prompts back to the session that it shows no dialogs for while a command waits.
+// In Claude Code those are the prompts of subagents, and in Codex all of them.
 func (s *store) releasePrompts(ctx context.Context, start int64) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE prompts SET state = 'session', pid = 0
-			WHERE start = ? AND agent != '' AND state = 'open'`, start)
+		_, err := tx.ExecContext(ctx, `UPDATE prompts SET state = 'session', pid = 0 WHERE start = ? AND state = 'open'
+			AND (agent != '' OR 'codex' = (SELECT agent FROM starts WHERE id = prompts.start))`, start)
 		return err
 	})
 }
@@ -538,9 +563,22 @@ func (s *store) takeDecision(ctx context.Context, id int64) (json.RawMessage, er
 
 // awaitDecision waits until the prompt is answered in TaskHub or settled in another way, which gives nil.
 // It only reads while it waits, so any number of prompts can wait without holding up the store.
-func (s *store) awaitDecision(ctx context.Context, id int64) (json.RawMessage, error) {
+// With needsServer it gives the prompt back when no server runs, because then nobody can click.
+func (s *store) awaitDecision(ctx context.Context, id int64, needsServer bool) (json.RawMessage, error) {
 	parent, always := os.Getppid(), context.WithoutCancel(ctx)
+	misses, looked := 0, time.Now()
 	for {
+		if needsServer && time.Since(looked) > serverPoll {
+			looked = time.Now()
+			// one that is being replaced comes back in a moment
+			misses++
+			if serverRuns() {
+				misses = 0
+			}
+			if misses >= serverMisses {
+				return nil, s.giveBack(always, id)
+			}
+		}
 		var state string
 		if err := s.db.QueryRowContext(always, "SELECT state FROM prompts WHERE id = ?", id).Scan(&state); err != nil {
 			return nil, err
@@ -561,6 +599,19 @@ func (s *store) awaitDecision(ctx context.Context, id int64) (json.RawMessage, e
 	}
 }
 
+func serverRuns() bool {
+	_, runs, err := runningServer()
+	return err == nil && runs
+}
+
+// giveBack leaves an open prompt to the session.
+func (s *store) giveBack(ctx context.Context, id int64) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE prompts SET state = 'session', pid = 0 WHERE id = ? AND state = 'open'", id)
+		return err
+	})
+}
+
 // prompt shows a permission prompt on the task and prints the user's answer to it.
 // Whatever goes wrong, it prints nothing, and the dialog in the session decides.
 func (h *hub) prompt(ctx context.Context) error {
@@ -574,28 +625,36 @@ func (h *hub) prompt(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	own, _ := ownProcess(ctx) //nolint:errcheck // without it, only the other signs settle the prompt
-	p, err := newPrompt(&e, own)
-	if err != nil {
-		return err
-	}
 	st, err := openOwnStore(ctx)
 	if err != nil {
 		return err
 	}
-	decision, err := st.askInList(ctx, session, pane, p)
+	decision, err := st.askInList(ctx, session, pane, &e)
 	if err := errors.Join(err, st.db.Close()); err != nil || decision == nil {
 		return err
 	}
 	return printDecision(h.out, e.Name, decision)
 }
 
-func (s *store) askInList(ctx context.Context, session, pane string, p *permission) (json.RawMessage, error) {
+func (s *store) askInList(ctx context.Context, session, pane string, e *turnEvent) (json.RawMessage, error) {
+	if own, err := s.fromAgent(ctx, session, pane, e); err != nil || !own {
+		return nil, err
+	}
+	waiter, _ := ownProcess(ctx) //nolint:errcheck // without it, only the other signs settle the prompt
+	p, err := newPrompt(e, waiter)
+	if err != nil {
+		return nil, err
+	}
+	// Claude Code shows its dialog all the while, but Codex shows none before this command ends
+	needsServer := e.agent == codex
+	if needsServer && !serverRuns() {
+		p.State, p.waiter = promptInSession, process{}
+	}
 	id, err := s.addPrompt(context.WithoutCancel(ctx), session, pane, p)
 	if err != nil || p.State != promptOpen {
 		return nil, err
 	}
-	return s.awaitDecision(ctx, id)
+	return s.awaitDecision(ctx, id, needsServer)
 }
 
 func printDecision(out io.Writer, event string, decision json.RawMessage) error {

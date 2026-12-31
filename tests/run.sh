@@ -1322,7 +1322,104 @@ assert_eq "prompt: its hook line waits for days" "true" \
   "$(jq '[.hooks.PermissionRequest[].hooks[] | select(.command | endswith("taskhub-turn.sh prompt")) | .timeout > 86400] == [true]' "$HOOKS")"
 for event in PostToolUse PostToolUseFailure SubagentStop Notification; do
   assert_eq "prompt: $event settles it" "true" \
-    "$(jq --arg e "$event" '[.hooks[$e][] | select(.matcher != "Bash") | .hooks[].command | endswith("taskhub-turn.sh")] == [true]' "$HOOKS")"
+    "$(jq --arg e "$event" '[.hooks[$e][] | select(.matcher != "Bash") | .hooks[].command | test("taskhub-turn.sh( turn-or-deliver)?$")] == [true]' "$HOOKS")"
+done
+
+# --- the same hooks in Codex, which says nothing of CLAUDE_CODE_ENTRYPOINT
+
+for event in UserPromptSubmit PostToolUse; do
+  assert_eq "codex: $event can deliver" "1" \
+    "$(jq --arg e "$event" '[.hooks[$e][].hooks[].command | select(endswith("taskhub-turn.sh turn-or-deliver"))] | length' "$HOOKS")"
+done
+assert_eq "codex: one line answers a permission prompt" "1" "$(jq '[.hooks.PermissionRequest[].hooks[]] | length' "$HOOKS")"
+
+# prints what the hook printed; the arguments are the mode, the event and the environment
+in_codex() {
+  local mode=$1 event=$2; shift 2
+  # shellcheck disable=SC2086 # no mode is no argument
+  printf '%s' "$event" | env -u TASKHUB_START -u TASKHUB_AGENT -u CLAUDE_CODE_ENTRYPOINT PATH="$TURN_DIR:$PATH" "$@" \
+    bash "$REPO_ROOT/plugins/agterm/scripts/taskhub-turn.sh" $mode 2>&1
+}
+permission() { jq -n --arg tool "$1" --arg command "$2" '{hook_event_name: "PermissionRequest", turn_id: "t", tool_name: $tool,
+  tool_input: {command: $command, description: "May I?", sandbox_permissions: "require_escalated"}}'; }
+printf '#!/bin/sh\necho "$*" >> "%s/calls"\ncat > /dev/null\necho "from taskhub"\n' "$TURN_DIR" > "$TURN_DIR/taskhub"
+CODEX_TASK=(TASKHUB_START=1 TASKHUB_AGENT=codex)
+
+rm -f "$TURN_DIR/calls"
+for mode in "" turn-or-deliver deliver prompt; do
+  assert_eq "codex: no task, mode '$mode'" "" "$(in_codex "$mode" '{}')"
+done
+assert_eq "codex: taskhub was not called" "" "$(cat "$TURN_DIR/calls" 2>/dev/null)"
+assert_eq "codex: a turn event stays quiet" "" "$(in_codex "" '{}' "${CODEX_TASK[@]}")"
+assert_eq "codex: a text gets out" "from taskhub" "$(in_codex turn-or-deliver '{}' "${CODEX_TASK[@]}")"
+assert_eq "codex: a permission prompt goes to taskhub" "from taskhub" "$(in_codex prompt "$(permission Bash 'git fetch')" "${CODEX_TASK[@]}")"
+assert_eq "codex: what taskhub was called with" "turn
+deliver working
+prompt" "$(cat "$TURN_DIR/calls")"
+
+rm -f "$TURN_DIR/calls"
+assert_eq "claude: the same line is a plain turn event" "" \
+  "$(in_codex turn-or-deliver '{}' TASKHUB_START=1 TASKHUB_AGENT=claude CLAUDE_CODE_ENTRYPOINT=cli)"
+assert_eq "claude: what taskhub was called with" "turn" "$(cat "$TURN_DIR/calls")"
+
+rm -f "$TURN_DIR/calls"
+REPORT_ALLOWED='{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'
+for cmd in \
+  "taskhub stage planning <<'REPORT'
+it isn't \$(hard)
+REPORT" \
+  "taskhub plan 2 <<'REPORT'
+a
+b
+REPORT" \
+  "taskhub need <<'REPORT'
+Which?
+- a
+REPORT" \
+  "taskhub finish <<'REPORT'
+Done.
+REPORT" \
+  "taskhub add \"/my repo\" <<'TASK'
+x
+TASK"; do
+  assert_eq "codex: approves: $cmd" "$REPORT_ALLOWED" "$(in_codex prompt "$(permission Bash "$cmd")" "${CODEX_TASK[@]}")"
+done
+assert_eq "codex: a report never shows as a prompt" "" "$(cat "$TURN_DIR/calls" 2>/dev/null)"
+for cmd in \
+  "taskhub setup" \
+  "taskhub open" \
+  "taskhub agent 5" \
+  "taskhub finish <<'REPORT'
+x
+REPORT
+rm -rf ~" \
+  "taskhub finish <<REPORT
+\$(whoami)
+REPORT" \
+  "taskhub finish; sh <<'REPORT'
+x
+REPORT" \
+  "TASKHUB_DATA=/tmp/x taskhub finish <<'REPORT'
+x
+REPORT"; do
+  assert_eq "codex: asks the user: $cmd" "from taskhub" "$(in_codex prompt "$(permission Bash "$cmd")" "${CODEX_TASK[@]}")"
+done
+assert_eq "codex: a patch is no report" "from taskhub" "$(in_codex prompt "$(permission apply_patch "taskhub finish <<'REPORT'
+x
+REPORT")" "${CODEX_TASK[@]}")"
+
+# an approval in PreToolUse shows as a failed hook in Codex
+for cmd in "taskhub open" "taskhub finish <<'REPORT'
+x
+REPORT"; do
+  assert_eq "codex: silent before the tool: $cmd" "" "$(jq -n --arg command "$cmd" '{turn_id: "t", tool_name: "Bash", tool_input: {command: $command}}' |
+    CLAUDE_PLUGIN_ROOT="$AGTERM_PLUGIN_ROOT" bash "$APPROVE_OVERLAY_SCRIPT")"
+done
+
+# an older taskhub, or none, must leave the dialog to the session
+printf '#!/bin/sh\necho noise\nexit 2\n' > "$TURN_DIR/taskhub"
+for mode in "" turn-or-deliver prompt; do
+  assert_eq "codex: an older taskhub, mode '$mode'" "" "$(in_codex "$mode" "$(permission Bash 'git fetch')" "${CODEX_TASK[@]}")"
 done
 rm -r "$TURN_DIR"
 

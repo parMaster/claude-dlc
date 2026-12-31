@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -21,8 +22,9 @@ import (
 )
 
 const (
-	// The only agent so far, by the name of its program.
+	// The agents, each by the name of its program.
 	claude = "claude"
+	codex  = "codex"
 
 	maxReport      = 64 << 10
 	maxSuggestions = 6
@@ -32,15 +34,27 @@ const (
 
 	// The hooks of the plugin do something only in a session that has this variable.
 	startVariable = "TASKHUB_START"
+	// It names the agent of the session, because a hook of Codex can't tell from anything else that it runs in one.
+	agentVariable = "TASKHUB_AGENT"
 
 	// The server looks for agents that ended this often.
 	watchPause = 3 * time.Second
+	// A Codex whose hooks said nothing for this long asks the user something, or its plugin is missing.
+	signWait = 20 * time.Second
+	// The page gives up a little later than this.
+	modelsTimeout = 10 * time.Second
 	// The birth of a process is only known to the second, and Linux works it out anew each time.
 	bornSlack = 2
 )
 
-// stepMark is a list marker that an agent may put in front of a step.
-var stepMark = regexp.MustCompile(`^(?:[-*]|\d{1,2}[.)])\s+`)
+var (
+	// A list marker that an agent may put in front of a step.
+	stepMark = regexp.MustCompile(`^(?:[-*]|\d{1,2}[.)])\s+`)
+	// A model or an effort becomes an argument of Codex, so neither can look like a flag or hold a quote.
+	modelName    = regexp.MustCompile(`^\w[\w.:/-]{0,99}$`)
+	effortName   = regexp.MustCompile(`^[a-z]{1,20}$`)
+	codexSetting = regexp.MustCompile(`^\s*(model|model_reasoning_effort)\s*=\s*["']([^"']+)["']`)
+)
 
 func stages() []string {
 	return []string{"analyzing", "planning", "implementing", "reviewing", "finalizing", stageWaiting}
@@ -66,8 +80,100 @@ func agentCommand(binary string, start int64) string {
 	return shellWord(cmp.Or(os.Getenv("SHELL"), "/bin/sh")) + " -lc " + shellWord("exec "+call)
 }
 
+// choice is what the user wants to work on a task. An empty model or effort is up to the agent's own settings.
+type choice struct{ agent, model, effort string }
+
+func (c choice) check() error {
+	switch {
+	case c.agent != claude && c.agent != codex:
+		return badRequestError("no such agent")
+	case c.agent != codex && c.model+c.effort != "":
+		return badRequestError("only Codex takes a model")
+	case c.model != "" && !modelName.MatchString(c.model), c.effort != "" && !effortName.MatchString(c.effort):
+		return badRequestError("no such model")
+	}
+	return nil
+}
+
+// model is one that Codex offers, with the efforts that it knows.
+type model struct {
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Efforts []string `json:"efforts"`
+}
+
+// codexModels returns the models that Codex offers, as Codex lists them.
+func codexModels(ctx context.Context) ([]model, error) {
+	ctx, cancel := context.WithTimeout(ctx, modelsTimeout)
+	defer cancel()
+	out, err := loginShell(ctx, "exec codex debug models").Output()
+	if err != nil {
+		return nil, userError("Codex did not list its models.")
+	}
+	var got struct {
+		Models []struct {
+			Slug, Visibility string
+			Name             string                    `json:"display_name"`
+			Levels           []struct{ Effort string } `json:"supported_reasoning_levels"`
+		}
+	}
+	// the user's profile may print something first
+	if begin := bytes.IndexByte(out, '{'); begin < 0 || json.Unmarshal(out[begin:], &got) != nil {
+		return nil, userError("Codex listed its models in a form that TaskHub doesn't know.")
+	}
+	all := []model{}
+	for _, m := range got.Models {
+		if m.Visibility != "list" || !modelName.MatchString(m.Slug) {
+			continue
+		}
+		one := model{ID: m.Slug, Name: cmp.Or(m.Name, m.Slug), Efforts: []string{}}
+		for _, level := range m.Levels {
+			if effortName.MatchString(level.Effort) {
+				one.Efforts = append(one.Efforts, level.Effort)
+			}
+		}
+		all = append(all, one)
+	}
+	return all, nil
+}
+
+// codexSettings returns the model and the effort in the user's settings of Codex, or "" for what they don't name.
+func codexSettings() (name, effort string) {
+	home := cmp.Or(os.Getenv("CODEX_HOME"), filepath.Join(os.Getenv("HOME"), ".codex"))
+	data, err := os.ReadFile(filepath.Join(home, "config.toml")) //nolint:gosec // the user's own settings
+	if err != nil {
+		return "", ""
+	}
+	for line := range strings.Lines(string(data)) {
+		// the settings for everything come before the first table
+		if strings.HasPrefix(strings.TrimSpace(line), "[") {
+			break
+		}
+		if found := codexSetting.FindStringSubmatch(line); found != nil {
+			if found[1] == "model" {
+				name = found[2]
+			} else {
+				effort = found[2]
+			}
+		}
+	}
+	return name, effort
+}
+
+// loginShell prepares a command in the user's login shell, which knows where their programs are. This server may have a bare PATH.
+func loginShell(ctx context.Context, line string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, cmp.Or(os.Getenv("SHELL"), "/bin/sh"), "-lc", line) //nolint:gosec // the user's own shell
+	cmd.WaitDelay = time.Second
+	return cmd
+}
+
 // startTask opens a session whose agent works on the task. A task with a live session gets no second one.
-func (s *server) startTask(ctx context.Context, id int64) error {
+func (s *server) startTask(ctx context.Context, id int64, c choice) error {
+	// a page from before there was a choice names none
+	c.agent = cmp.Or(c.agent, claude)
+	if err := c.check(); err != nil {
+		return err
+	}
 	s.starting.Lock()
 	defer s.starting.Unlock()
 	w, err := s.store.work(ctx, id)
@@ -91,7 +197,7 @@ func (s *server) startTask(ctx context.Context, id int64) error {
 			return err
 		}
 	}
-	start, err := s.store.claimStart(ctx, id, claude)
+	start, err := s.store.claimStart(ctx, id, c)
 	if err != nil {
 		return err
 	}
@@ -244,13 +350,19 @@ func ownPane() (session, pane string, err error) {
 	return session, pane, nil
 }
 
-// ownConversation returns the conversation that this command runs in, or "" when that is not the agent's own one.
-func ownConversation() string {
+// speaker is the conversation that a command runs in, and the agent that holds it. Both are empty when they are not known.
+type speaker struct{ agent, conversation string }
+
+func ownSpeaker() speaker {
+	// a Codex that Claude runs has the variables of both
+	if id := os.Getenv("CODEX_SESSION_ID"); id != "" {
+		return speaker{codex, id}
+	}
 	// a headless run inside the session has a conversation of its own
 	if os.Getenv("CLAUDE_CODE_ENTRYPOINT") != "cli" {
-		return ""
+		return speaker{}
 	}
-	return os.Getenv("CLAUDE_CODE_SESSION_ID")
+	return speaker{claude, os.Getenv("CLAUDE_CODE_SESSION_ID")}
 }
 
 // agent turns this process into the agent that works on the task of a start.
@@ -283,16 +395,50 @@ func (h *hub) agent(ctx context.Context, args []string) error {
 	if err := errors.Join(err, st.db.Close()); err != nil {
 		return err
 	}
-	program, err := exec.LookPath(claude)
+	name := t.Agent.Name
+	program, err := exec.LookPath(name)
 	if err != nil {
-		return userError("There is no program " + claude + " on the PATH. Install it, close this session, and press Start again.")
+		return userError("There is no program " + name + " on the PATH. Install it, close this session, and press Start again.")
 	}
-	if err := os.Setenv(startVariable, args[0]); err != nil {
+	if err := errors.Join(os.Setenv(startVariable, args[0]), os.Setenv(agentVariable, name), forgetOthers(name)); err != nil {
 		return err
 	}
 	// the files that the agent creates are the user's own, not part of the private store
 	syscall.Umask(h.umask)
-	return syscall.Exec(program, []string{claude, prompt(t)}, os.Environ()) //nolint:gosec // the user's own agent
+	call := agentCall(choice{name, t.Agent.model, t.Agent.effort}, prompt(t))
+	return syscall.Exec(program, call, os.Environ()) //nolint:gosec // the user's own agent
+}
+
+// agentCall is how an agent is called. Everything that it doesn't say is up to the user's own settings.
+func agentCall(c choice, text string) []string {
+	if c.agent != codex {
+		return []string{c.agent, text}
+	}
+	// Codex's shared server gives commands the variables of another session, so a report would land on another task.
+	// Without the second flag, each update of a plugin would hold the task up with a question about its hooks.
+	// Without the third, Codex refuses everything outside its sandbox in a folder that it doesn't know, and each report with it.
+	call := []string{codex, "--no-daemon", "--dangerously-bypass-hook-trust", "--ask-for-approval", "on-request"}
+	if c.model != "" {
+		call = append(call, "--model", c.model)
+	}
+	if c.effort != "" {
+		// there is no flag of its own for this
+		call = append(call, "-c", "model_reasoning_effort="+c.effort)
+	}
+	return append(call, text)
+}
+
+// forgetOthers removes what another agent left in the environment, if agterm was started from one.
+func forgetOthers(name string) error {
+	others := []string{"CODEX_SESSION_ID", "CODEX_THREAD_ID"}
+	if name == codex {
+		others = append(others, "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID")
+	}
+	var errs []error
+	for _, other := range others {
+		errs = append(errs, os.Unsetenv(other))
+	}
+	return errors.Join(errs...)
 }
 
 // reachable makes sure that `taskhub` on the PATH is this binary, because the agent reports with it.
@@ -307,10 +453,17 @@ func reachable(binary string) error {
 	return os.Setenv("PATH", filepath.Dir(binary)+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
+// The parts of the instructions that are not the same for every agent stand in them as these words.
+const (
+	partPermission = "<permission>\n"
+	partBackground = "<background>\n"
+	partDialogs    = "<dialogs>\n"
+)
+
 const instructions = `Do this task. The user follows it in TaskHub, their task list, and sees only what you report there.
 Report with these commands. Run each one as a single plain command in exactly this form.
 Write the text between the REPORT lines, and put nothing after the last one.
-
+` + partPermission + `
 When you begin, and each time you reach a new stage, say in one sentence what you are doing:
 
 taskhub stage implementing <<'REPORT'
@@ -333,8 +486,7 @@ Send the whole list again when you reach the next step, or when the steps change
 "finish" is refused while steps after the current one are open.
 
 Never end a turn in silence, because TaskHub then shows the task as stopped. Report need, finish or stage waiting first.
-Only a command that still runs in the background is fine, because you go on when it ends.
-
+` + partBackground + `
 Before you end a turn with a question to the user, report the question:
 
 taskhub need <<'REPORT'
@@ -345,9 +497,7 @@ REPORT
 
 The lines at the end that start with "- " or "* " are the possible answers, and "* " marks the one you recommend.
 A question without answers is fine. Then ask the same question here as plain text, and end the turn.
-Never use a question dialog such as AskUserQuestion, and never ask for the approval of a plan with ExitPlanMode,
-because TaskHub can't answer these dialogs. Report need instead.
-The user answers here, or in TaskHub. A text from TaskHub begins with "[TaskHub]" and counts as the user's own words.
+` + partDialogs + `The user answers here, or in TaskHub. A text from TaskHub begins with "[TaskHub]" and counts as the user's own words.
 It can also come while you work. Then take it into account and go on.
 Once you have an answer, report a stage again.
 "need" approves nothing. Ask for permission as you always do before a push, a merge or a public comment.
@@ -363,6 +513,25 @@ Describe shell commands in words in a report, because a safety hook may block a 
 If a report fails, read its message and correct the form. Don't look for another way to report.
 `
 
+// instructionsFor fills in the parts for one agent.
+func instructionsFor(name string) string {
+	parts := []string{
+		partPermission, "",
+		partBackground, "Only a command that still runs in the background is fine, because you go on when it ends.\n",
+		partDialogs, "Never use a question dialog such as AskUserQuestion, and never ask for the approval of a plan with ExitPlanMode,\n" +
+			"because TaskHub can't answer these dialogs. Report need instead.\n",
+	}
+	if name == codex {
+		parts = []string{
+			partPermission, "The sandbox can't write to TaskHub, so ask for escalated permissions at once for each of these commands.\n" +
+				"They are approved without a question to the user.\n",
+			partBackground, "A command in the background doesn't wake you when it ends, so wait for it before you end the turn.\n",
+			partDialogs, "Never use a question dialog, because TaskHub can't answer it. Report need instead.\n",
+		}
+	}
+	return strings.NewReplacer(parts...).Replace(instructions)
+}
+
 // prompt is what the agent is started with.
 func prompt(t *task) string {
 	var text strings.Builder
@@ -371,7 +540,7 @@ func prompt(t *task) string {
 		// it may come from another agent, so it doesn't pass for the user's own words
 		_, _ = fmt.Fprintf(&text, "\nA note on it:\n%s\n", n.Text)
 	}
-	text.WriteString("\n---\n\n" + instructions)
+	text.WriteString("\n---\n\n" + instructionsFor(t.Agent.Name))
 	// an argument of a program can't hold this character
 	return strings.ReplaceAll(text.String(), "\x00", "")
 }
@@ -474,7 +643,7 @@ func (h *hub) report(ctx context.Context, kind string, args []string) error {
 	if err != nil {
 		return err
 	}
-	id, err := st.addReport(ctx, session, pane, ownConversation(), r)
+	id, err := st.addReport(ctx, session, pane, ownSpeaker(), r)
 	if err := errors.Join(err, st.db.Close()); err != nil {
 		return err
 	}
@@ -557,7 +726,11 @@ type turnEvent struct {
 	Suggestions []json.RawMessage `json:"permission_suggestions"`
 	Cwd         string            `json:"cwd"`
 	// Notice is the kind of a notification
-	Notice     string `json:"notification_type"`
+	Notice string `json:"notification_type"`
+	// Prompt is what the user sent, or a ring
+	Prompt string `json:"prompt"`
+	// agent is the agent of the session that the event comes from
+	agent      string
 	Background []struct {
 		Type, Description, Command string
 	} `json:"background_tasks"`
@@ -593,9 +766,7 @@ func (h *hub) turn(ctx context.Context) error {
 	if err := json.NewDecoder(h.in).Decode(&e); err != nil {
 		return err
 	}
-	kind, text := e.ending()
-	ofTurn := e.Subagent == "" && (kind != "" || e.Name == "UserPromptSubmit" || e.Name == "SessionStart")
-	if !ofTurn && !e.aboutPrompts() {
+	if !e.ofTurn() && !e.aboutPrompts() {
 		return nil
 	}
 	session, pane, err := ownPane()
@@ -606,19 +777,35 @@ func (h *hub) turn(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	return errors.Join(st.noteEvent(ctx, session, pane, &e), st.db.Close())
+}
+
+// ofTurn reports whether the event begins or ends a turn or a conversation of the agent itself.
+func (e *turnEvent) ofTurn() bool {
+	kind, _ := e.ending()
+	return e.Subagent == "" && (kind != "" || e.Name == eventPrompt || e.Name == eventBegin)
+}
+
+// noteEvent notes what a hook of the agent in that pane says. An event of another run inside its session says nothing.
+func (s *store) noteEvent(ctx context.Context, session, pane string, e *turnEvent) error {
+	if own, err := s.fromAgent(ctx, session, pane, e); err != nil || !own {
+		return err
+	}
 	if e.aboutPrompts() {
-		err = st.notePrompts(ctx, session, pane, &e)
+		if err := s.notePrompts(ctx, session, pane, e); err != nil {
+			return err
+		}
 	}
+	kind, text := e.ending()
 	switch {
-	case !ofTurn || err != nil:
+	case !e.ofTurn():
+		return nil
 	case kind != "":
-		err = st.endTurn(ctx, session, pane, e.Conversation, kind, shortened(strings.TrimSpace(text)))
-	case e.Name == "SessionStart":
-		err = st.beginConversation(ctx, session, pane, e.Conversation)
-	default:
-		err = st.beginTurn(ctx, session, pane, e.Conversation)
+		return s.endTurn(ctx, session, pane, e.Conversation, kind, shortened(strings.TrimSpace(text)))
+	case e.Name == eventBegin:
+		return s.beginConversation(ctx, session, pane, e.Conversation)
 	}
-	return errors.Join(err, st.db.Close())
+	return s.beginTurn(ctx, session, pane, e.Conversation)
 }
 
 // shortened cuts a long text between two characters.
@@ -673,6 +860,57 @@ func births(ctx context.Context, pids ...int) (map[int]float64, error) {
 	return found, nil
 }
 
+// relative is a process as its children know it.
+type relative struct {
+	name   string
+	parent int
+}
+
+// relatives returns every process of this computer by its number.
+func relatives(ctx context.Context) (map[int]relative, error) {
+	out, err := exec.CommandContext(ctx, "ps", "-A", "-o", "pid=,ppid=,comm=").Output()
+	if err != nil {
+		return nil, fmt.Errorf("ps: %w", err)
+	}
+	all := map[int]relative{}
+	for line := range strings.Lines(string(out)) {
+		const columns = 3
+		f := strings.Fields(line)
+		if len(f) < columns {
+			continue
+		}
+		pid, pidErr := strconv.Atoi(f[0])
+		parent, parentErr := strconv.Atoi(f[1])
+		if err := errors.Join(pidErr, parentErr); err != nil {
+			return nil, err
+		}
+		// the name may be a whole path, and a path may hold spaces
+		all[pid] = relative{filepath.Base(strings.Join(f[2:], " ")), parent}
+	}
+	return all, nil
+}
+
+// runsIn reports whether a hook was called by the agent of that start, and not by another agent that runs inside it.
+func runsIn(all map[int]relative, hook int, own running) bool {
+	isAgent := func(pid int) bool { return all[pid].name == claude || all[pid].name == codex }
+	var between []int
+	// a process that ended has no parent here, and the first process is its own
+	for pid := hook; pid != own.pid; pid = all[pid].parent {
+		if pid <= 1 || len(between) > len(all) {
+			return false
+		}
+		between = append(between, pid)
+	}
+	for i, pid := range between {
+		// an agent from npm is a script that runs the real program right below it
+		wrapped := i == len(between)-1 && !isAgent(own.pid) && all[pid].name == own.agent
+		if isAgent(pid) && !wrapped {
+			return false
+		}
+	}
+	return true
+}
+
 func ownProcess(ctx context.Context) (process, error) {
 	pid := os.Getpid()
 	found, err := births(ctx, pid)
@@ -712,6 +950,9 @@ func (s *server) watch(ctx context.Context) {
 
 // lookForAgents finds the agents that ended, and the commands that ended while a prompt still waited for its answer.
 func (s *server) lookForAgents(ctx context.Context) error {
+	if err := s.store.markUnstarted(ctx, now()-signWait.Seconds()); err != nil {
+		return err
+	}
 	all, err := s.store.watched(ctx)
 	if err != nil {
 		return err

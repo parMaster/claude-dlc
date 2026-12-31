@@ -27,8 +27,8 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
-	if filepath.Base(os.Args[0]) == "claude" {
-		if err := fakeClaude(os.Getenv("TASKHUB_TEST_DIR"), os.Args); err != nil {
+	if name := filepath.Base(os.Args[0]); name == claude || name == codex {
+		if err := fakeAgent(os.Getenv("TASKHUB_TEST_DIR"), os.Args); err != nil {
 			_, _ = fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

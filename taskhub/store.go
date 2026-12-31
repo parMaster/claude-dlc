@@ -130,6 +130,11 @@ func migrations() [][]string {
 			`INSERT INTO drafts (device, name, text) SELECT 0, name, text FROM old_drafts`,
 			`DROP TABLE old_drafts`,
 		},
+		{
+			// what the user chose for this start; empty means the agent's own settings
+			`ALTER TABLE starts ADD COLUMN model TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE starts ADD COLUMN effort TEXT NOT NULL DEFAULT ''`,
+		},
 	}
 }
 
@@ -168,6 +173,8 @@ const (
 	endInterrupted = "interrupted"
 	endGone        = "gone"
 	endCleared     = "cleared"
+	// The agent has not even begun.
+	endUnstarted = "unstarted"
 )
 
 // ending is what TaskHub noticed since the agent's last report.
@@ -218,6 +225,8 @@ type agent struct {
 	Plan   *plan   `json:"plan"`
 	Ending *ending `json:"ending"`
 	Name   string  `json:"name"`
+	// model and effort are what the user chose for the start; only the agent that begins needs them
+	model, effort string
 	// Prompts and Reviews wait for the user
 	Prompts []*permission `json:"prompts"`
 	Reviews []*review     `json:"reviews"`
@@ -785,7 +794,7 @@ func (s *store) work(ctx context.Context, id int64) (work, error) {
 }
 
 // claimStart returns the number of a new start. One that is still under way, maybe by a server that was replaced, keeps its claim.
-func (s *store) claimStart(ctx context.Context, id int64, name string) (int64, error) {
+func (s *store) claimStart(ctx context.Context, id int64, c choice) (int64, error) {
 	var start int64
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		var pending int
@@ -797,8 +806,8 @@ func (s *store) claimStart(ctx context.Context, id int64, name string) (int64, e
 		if pending > 0 {
 			return userError(fmt.Sprintf("#%d is being started already.", id))
 		}
-		return tx.QueryRowContext(ctx, "INSERT INTO starts (task, agent, created) VALUES (?, ?, ?) RETURNING id",
-			id, name, now()).Scan(&start)
+		return tx.QueryRowContext(ctx, "INSERT INTO starts (task, agent, model, effort, created) VALUES (?, ?, ?, ?, ?) RETURNING id",
+			id, c.agent, c.model, c.effort, now()).Scan(&start)
 	})
 	return start, err
 }
@@ -839,13 +848,14 @@ func markSession(ctx context.Context, tx *sql.Tx, start int64, there bool) error
 
 // takeStart uses a start number up for the agent in that pane, and returns its task.
 func (s *store) takeStart(ctx context.Context, start int64, session, pane string, own process) (*task, error) {
-	t := &task{}
+	t := &task{Agent: &agent{}}
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		// a newer start of the same task has taken over
 		err := tx.QueryRowContext(ctx, `UPDATE starts SET used = ?, session = ?, pane = ?, pid = ?, born = ?
 			WHERE id = ? AND used IS NULL AND ended IS NULL
-			AND NOT EXISTS (SELECT 1 FROM starts newer WHERE newer.task = starts.task AND newer.id > starts.id) RETURNING task`,
-			now(), session, pane, own.pid, own.born, start).Scan(&t.ID)
+			AND NOT EXISTS (SELECT 1 FROM starts newer WHERE newer.task = starts.task AND newer.id > starts.id)
+			RETURNING task, agent, model, effort`,
+			now(), session, pane, own.pid, own.born, start).Scan(&t.ID, &t.Agent.Name, &t.Agent.model, &t.Agent.effort)
 		if errors.Is(err, sql.ErrNoRows) {
 			return userError("This start was used already. Press Start on the task again.")
 		}
@@ -875,37 +885,84 @@ func (s *store) takeStart(ctx context.Context, start int64, session, pane string
 
 // running is a start whose agent runs, or ran.
 type running struct {
-	id, task int64
+	// agent is the name of its program, and conversation the one that its hooks noted last
+	agent, conversation string
+	id, task            int64
+	// pid is 0 when the process is not known
+	pid int
 	// newest is false when a later start has taken the task over
 	newest bool
 }
 
-const selectRunning = `SELECT id, task,
+const selectRunning = `SELECT id, task, agent, conversation, pid,
 	id = (SELECT max(id) FROM starts newer WHERE newer.task = starts.task AND newer.session != '') FROM starts `
+
+func (r *running) scan(row *sql.Row) error {
+	return row.Scan(&r.id, &r.task, &r.agent, &r.conversation, &r.pid, &r.newest)
+}
 
 // inPane returns the start whose agent runs in that pane.
 func inPane(ctx context.Context, tx *sql.Tx, session, pane string) (running, error) {
 	var own running
-	err := tx.QueryRowContext(ctx, selectRunning+"WHERE session = ? AND pane = ? AND used IS NOT NULL ORDER BY id DESC LIMIT 1",
-		session, pane).Scan(&own.id, &own.task, &own.newest)
+	err := own.scan(tx.QueryRowContext(ctx, selectRunning+"WHERE session = ? AND pane = ? AND used IS NOT NULL ORDER BY id DESC LIMIT 1",
+		session, pane))
 	if errors.Is(err, sql.ErrNoRows) {
 		err = errNoTask
 	}
 	return own, err
 }
 
+// fromAgent reports whether a hook was called by the agent in that pane itself. A run that the agent starts, like
+// `codex exec`, calls the same hooks with the same variables. It also fills in which agent the event comes from.
+func (s *store) fromAgent(ctx context.Context, session, pane string, e *turnEvent) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return false, err
+	}
+	own, err := inPane(ctx, tx, session, pane)
+	rollback(tx)
+	if err != nil {
+		return false, err
+	}
+	e.agent = own.agent
+	if own.pid == 0 {
+		return true, nil
+	}
+	all, err := relatives(ctx)
+	if err != nil {
+		return false, err
+	}
+	return runsIn(all, os.Getpid(), own), nil
+}
+
+// mayReport refuses a report of another run inside the agent's session.
+func (r *running) mayReport(by speaker) error {
+	nested := by.agent == codex && r.agent != codex
+	// a subagent of Codex has the id of its parent, and a run of its own has another one
+	if r.agent == codex && by.agent == codex && r.conversation != "" && by.conversation != r.conversation {
+		nested = true
+	}
+	if nested {
+		return userError("Only the agent of this session can report on its task, and this run is not that agent.")
+	}
+	return nil
+}
+
 // addReport saves a report of the agent in that pane, and returns the number of its task.
 // The conversation that reports is the one that knows the task from now on.
-func (s *store) addReport(ctx context.Context, session, pane, conversation string, r *report) (int64, error) {
+func (s *store) addReport(ctx context.Context, session, pane string, by speaker, r *report) (int64, error) {
 	var own running
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		var err error
 		if own, err = inPane(ctx, tx, session, pane); err != nil {
 			return err
 		}
-		if conversation != "" {
+		if err := own.mayReport(by); err != nil {
+			return err
+		}
+		if by.conversation != "" && by.agent == own.agent {
 			_, err := tx.ExecContext(ctx, "UPDATE starts SET known = ?, conversation = ? WHERE id = ? AND known != ''",
-				conversation, conversation, own.id)
+				by.conversation, by.conversation, own.id)
 			if err != nil {
 				return err
 			}
@@ -1040,15 +1097,44 @@ func (s *store) endTurn(ctx context.Context, session, pane, conversation, kind, 
 func (s *store) agentGone(ctx context.Context, start int64) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		var own running
-		err := tx.QueryRowContext(ctx, selectRunning+"WHERE id = ?", start).Scan(&own.id, &own.task, &own.newest)
-		if err != nil {
+		if err := own.scan(tx.QueryRowContext(ctx, selectRunning+"WHERE id = ?", start)); err != nil {
 			return err
 		}
 		if err := errors.Join(end(ctx, tx, own, endGone, ""), settleAll(ctx, tx, start)); err != nil {
 			return err
 		}
-		_, err = settle(ctx, tx, own.task)
+		_, err := settle(ctx, tx, own.task)
 		return err
+	})
+}
+
+// markUnstarted marks the tasks whose Codex began before that time and has given no sign since.
+// Its hooks speak up as soon as it works, so it asks something first, or it has no plugin that knows TaskHub.
+func (s *store) markUnstarted(ctx context.Context, before float64) error {
+	const silent = `FROM starts JOIN tasks ON tasks.id = starts.task WHERE agent = 'codex' AND used < ? AND known = '' AND ending = ''
+		AND ended IS NULL AND state = 'left' AND NOT EXISTS (SELECT 1 FROM reports WHERE start = starts.id) `
+	var found int
+	// the server looks all the time, and a look that finds nothing must not lock the store
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) "+silent, before).Scan(&found); err != nil || found == 0 {
+		return err
+	}
+	return s.write(ctx, func(tx *sql.Tx) error {
+		for range found {
+			var own running
+			err := tx.QueryRowContext(ctx, `SELECT starts.id, task, starts.id = (SELECT max(id) FROM starts newer
+				WHERE newer.task = starts.task AND newer.session != '') AS newest `+silent+"AND newest ORDER BY starts.id LIMIT 1", before).
+				Scan(&own.id, &own.task, &own.newest)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if err := end(ctx, tx, own, endUnstarted, "Open its session: it may ask you something there."); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

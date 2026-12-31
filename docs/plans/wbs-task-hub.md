@@ -108,7 +108,7 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 
 - The user's text is never lost, and silence never counts as success.
 - The store is the only shared state, so any part can restart in the middle of work.
-- TaskHub stays silent outside agterm, in Codex, and in a headless `claude -p`, unless an iteration says otherwise.
+- TaskHub stays silent outside agterm, in a Codex session that it didn't start, and in a headless `claude -p` or `codex exec`, unless an iteration says otherwise.
 
 **Code**
 
@@ -235,16 +235,16 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 
 ### Iteration 4: Codex as a task's agent
 - **Tickets:** T21, T22
-- **Status:** not started
+- **Status:** done
 - **Grouping rationale:** A Codex task that can ask but can't hear the answer still sends the user to its session, so reporting and delivery come together.
-- **What you get:** Pick Claude or Codex when starting a task. A Codex task reports with the same commands, takes answers from TaskHub, and turns orange when it needs you.
-- **Permission prompts:** TaskHub only shows that the session needs you, and you answer there. Answering Codex prompts from TaskHub is not part of this epic.
+- **What you get:** Pick Claude or Codex when starting a task, and for Codex also the model and the thinking level. A Codex task reports with the same commands, takes answers from TaskHub, and turns orange when it needs you.
+- **Permission prompts:** you allow or refuse them in TaskHub. Meanwhile the Codex session shows no dialog, until you open it from the task.
 - **Done when:** a Codex task goes from start to finish with one question answered from TaskHub, and a stale answer is refused.
 - **Watch for:**
   - Test first: which hook events does Codex fire at the end of a turn and at a permission prompt? Noticing a silent stop depends on it.
   - Codex runs commands in a sandbox, which may block writing to the store. The report commands may need an allow rule in Codex.
   - Codex may strip the `AGTERM_*` variables from its tool commands, and the report commands find their task through them.
-  - `Courier` hands over the whole message with `codex queue`, and no hook looks at it on arrival. The stale check has to run right before that call.
+  - `Courier` hands over the whole message with `codex queue`, which can wait there through a long turn. So TaskHub queues only a ring, and a hook takes the text from the store and makes the stale check on arrival.
   - A nested `codex exec` fires the same hooks and must not report for the task.
 - **INVEST notes:** needs iteration 3. Can move after iteration 5 if Codex only reviews in the second pane for now.
 
@@ -325,7 +325,6 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 ## Out of scope
 
 - A phone version. A tablet is covered by iteration 5b.
-- Answering Codex permission prompts from TaskHub.
 - Jira integration. It is postponed until after this epic.
 - GitLab and chat tools as sources of tasks.
 - Sharing TaskHub between people or machines.
@@ -351,3 +350,5 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 - 2026-12-30: Iteration 5 done: `taskhub` 0.7.0 takes answers to permission prompts and opens reviews from the list. It needs agterm plugin 4.8.0. Prompts and a review were tried live in two separate tasks.
 - 2026-12-31: Iteration 5b (the list on a tablet, T27) added as the next one, and kicked off for planning.
 - 2026-12-31: Iteration 5b done: `taskhub` 0.8.0 opens the list for paired devices over a VPN. It needs agterm plugin 4.9.0. A question and a review were answered live on an iPad; a permission prompt was not tried there yet.
+- 2026-12-31: Iteration 4 (Codex as a task's agent) kicked off for planning. The three tests it asked for are done, and the plan holds the results. Answering Codex's permission prompts in TaskHub is now part of it, because the tests showed that a hook can do it.
+- 2026-12-31: Iteration 4 done: `taskhub` 0.10.0 starts Codex on a task, with a model and a thinking level of the user's choice. It needs agterm plugin 4.10.0, in Codex too. It was tried live with a test build; the page on a tablet was not tried yet.

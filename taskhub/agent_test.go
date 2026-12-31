@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -19,30 +20,52 @@ const pane = "pane-1"
 // nasty is text that a shell would act on if it ever got there.
 const nasty = `it's "quoted" $(touch owned) ` + "`touch owned`\n" + `$HOME \ ; & | <tag>`
 
-// claudeRun is what the fake claude saw.
-type claudeRun struct {
-	Dir, Data string
-	Args      []string
-	Umask     int
+// agentRun is what the fake agent saw.
+type agentRun struct {
+	Dir, Data, Agent, Conversation string
+	Args                           []string
+	Umask                          int
 }
 
-func fakeClaude(dir string, args []string) error {
+// fakeAgent notes how it was called. It also takes a ring for Codex, and as `nested` it runs taskhub like an agent's hook.
+func fakeAgent(dir string, args []string) error {
+	if len(args) > 1 && args[1] == "queue" {
+		path := filepath.Join(dir, "queue.log")
+		log, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, privateFile) //nolint:gosec // a file of the test
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(log, strings.Join(args[1:], "|"))
+		return errors.Join(err, log.Close())
+	}
+	if len(args) > 1 && args[1] == "debug" {
+		_, err := fmt.Fprintln(os.Stdout, os.Getenv("TASKHUB_TEST_MODELS"))
+		return err
+	}
+	if len(args) > 1 && args[1] == "nested" {
+		cmd := exec.Command(filepath.Join(dir, "bin", "taskhub"), args[2:]...) //nolint:gosec,noctx // the test binary itself
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		return cmd.Run()
+	}
 	folder, err := os.Getwd()
 	if err != nil {
 		return err
 	}
-	data, err := json.Marshal(claudeRun{Dir: folder, Data: os.Getenv(dataVariable), Args: args, Umask: syscall.Umask(0)})
+	data, err := json.Marshal(agentRun{Dir: folder, Data: os.Getenv(dataVariable), Agent: os.Getenv(agentVariable),
+		Conversation: os.Getenv("CODEX_SESSION_ID"), Args: args, Umask: syscall.Umask(0)})
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "claude.json"), data, privateFile) //nolint:gosec // a file of the test
+	return os.WriteFile(filepath.Join(dir, "agent.json"), data, privateFile) //nolint:gosec // a file of the test
 }
 
 // agentBox is a running server with task 1 in the project web, whose folder is known.
 type agentBox struct {
 	*sandbox
 	folder string
-	info   serverInfo
+	// agent is the one that begin starts, and "" stands for a page that names none
+	agent string
+	info  serverInfo
 }
 
 func newAgent(t *testing.T) *agentBox {
@@ -52,6 +75,9 @@ func newAgent(t *testing.T) *agentBox {
 	self, err := os.Executable()
 	b.ok(err)
 	b.ok(os.Symlink(self, filepath.Join(bin, claude)))
+	b.ok(os.Symlink(self, filepath.Join(bin, codex)))
+	// this test may run in an agent itself
+	b.unset("CODEX_SESSION_ID")
 	// a login shell that reads no profile, so the PATH holds only the fakes
 	shell := filepath.Join(bin, "shell")
 	b.script(shell, "[ \"$1\" = -lc ] || exit 9\nexec /bin/sh -c \"$2\"\n")
@@ -105,17 +131,29 @@ func (b *agentBox) launch(s map[string]any) (string, error) {
 	return string(out), err
 }
 
-func (b *agentBox) claude() claudeRun {
+// ran returns what the agent that was started last saw.
+func (b *agentBox) ran() agentRun {
 	b.Helper()
-	var got claudeRun
-	b.ok(json.Unmarshal([]byte(b.read(filepath.Join(b.dir, "claude.json"))), &got))
+	var got agentRun
+	b.ok(json.Unmarshal([]byte(b.read(filepath.Join(b.dir, "agent.json"))), &got))
 	return got
+}
+
+// nested runs a command as a hook of another agent does, which runs inside the agent of this test.
+func (b *agentBox) nested(name, input string, args ...string) string {
+	b.Helper()
+	// an agent runs its commands through a shell
+	args = append([]string{"-c", `"$0" "$@"; exit 0`, filepath.Join(b.dir, "bin", name), "nested"}, args...)
+	run := exec.CommandContext(b.Context(), "/bin/sh", args...) //nolint:gosec // the test binary itself
+	run.Stdin = strings.NewReader(input)
+	out, _ := run.CombinedOutput() //nolint:errcheck // the output says it all
+	return string(out)
 }
 
 // begin starts task 1 and its agent, and makes the test act inside its session.
 func (b *agentBox) begin() {
 	b.Helper()
-	b.post(b.info, "/api/start", object{"task": 1})
+	b.post(b.info, "/api/start", object{"task": 1, "agent": b.agent})
 	all := b.opened()
 	newest := all[len(all)-1]
 	if out, err := b.launch(newest); err != nil {
@@ -183,10 +221,10 @@ func TestStartRunsClaudeOnTheTask(t *testing.T) {
 	if out, err := b.launch(b.opened()[0]); err != nil || out != "" {
 		t.Fatal(out, err)
 	}
-	got := b.claude()
+	got := b.ran()
 	equal(t, "the folder", got.Dir, b.folder)
 	equal(t, "the umask", got.Umask, 0o027)
-	equal(t, "arguments", len(got.Args), 2)
+	equal(t, "arguments", []any{len(got.Args), got.Args[0], got.Agent}, []any{2, claude, claude})
 	for _, part := range []string{"task #2", nasty, "first note", "taskhub stage implementing <<'REPORT'", "taskhub need <<'REPORT'",
 		"taskhub plan 2 <<'REPORT'", "taskhub finish <<'REPORT'"} {
 		if !strings.Contains(got.Args[1], part) {
@@ -200,6 +238,163 @@ func TestStartRunsClaudeOnTheTask(t *testing.T) {
 	if strings.Contains(b.read(filepath.Join(b.dir, "calls.log")), "quoted") {
 		t.Error("agtermctl got the text of the task")
 	}
+}
+
+func TestStartRunsCodexOnTheTask(t *testing.T) {
+	b := newAgent(t)
+	status, _ := b.request(b.info, http.MethodPost, "/api/start", `{"task": 1, "agent": "rm"}`, nil)
+	equal(t, "an agent that is none", status, http.StatusBadRequest)
+	equal(t, "sessions", len(b.opened()), 0)
+	b.agent = codex
+	// agterm may have been started from another agent
+	t.Setenv("CODEX_SESSION_ID", "another")
+	b.begin()
+	got := b.ran()
+	equal(t, "the call", got.Args[:5],
+		[]string{codex, "--no-daemon", "--dangerously-bypass-hook-trust", "--ask-for-approval", "on-request"})
+	equal(t, "the variables", []string{got.Agent, got.Conversation}, []string{codex, ""})
+	equal(t, "the name on the page", b.task().Agent.Name, codex)
+
+	text := got.Args[5]
+	for _, part := range []string{"task #1", "escalated permissions at once", "doesn't wake you", "taskhub need <<'REPORT'"} {
+		if !strings.Contains(text, part) {
+			t.Errorf("the prompt lacks %q:\n%s", part, text)
+		}
+	}
+	for _, part := range []string{"ExitPlanMode", "still runs in the background is fine"} {
+		if strings.Contains(text, part) {
+			t.Errorf("the prompt has %q", part)
+		}
+	}
+	for _, name := range []string{claude, codex} {
+		for _, part := range []string{partPermission, partBackground, partDialogs} {
+			if strings.Contains(instructionsFor(name), part) {
+				t.Errorf("the prompt of %s has %q", name, part)
+			}
+		}
+	}
+	equal(t, "escalation for Claude", strings.Contains(instructionsFor(claude), "escalated"), false)
+}
+
+func TestTheUserPicksTheModelOfCodex(t *testing.T) {
+	const list = `{"models": [
+		{"slug": "big-1", "display_name": "Big 1", "visibility": "list",
+			"supported_reasoning_levels": [{"effort": "low"}, {"effort": "x y"}]},
+		{"slug": "secret", "visibility": "hide"}, {"slug": "--yolo", "visibility": "list"},
+		{"slug": "small-1", "visibility": "list"}]}`
+	const known = `[{"id":"big-1","name":"Big 1","efforts":["low"]},{"id":"small-1","name":"small-1","efforts":[]}]`
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("TASKHUB_TEST_MODELS", "Welcome!\n"+list)
+	b := newAgent(t)
+	models := func() (int, string) { return b.request(b.info, http.MethodGet, "/api/models", "", nil) }
+	_, text := models()
+	equal(t, "without settings", text, `{"effort":"","model":"","models":`+known+`}`)
+	b.dirs(".codex")
+	b.write(filepath.Join(b.dir, "home", ".codex", "config.toml"),
+		"# model = \"no\"\nmodel = \"small-1\" # mine\nmodel_reasoning_effort='high'\nmodel_provider = \"x\"\n"+
+			"[profiles.a]\nmodel = \"other\"\n")
+	_, text = models()
+	equal(t, "with settings", text, `{"effort":"high","model":"small-1","models":`+known+`}`)
+
+	for _, body := range []string{`{"task": 1, "agent": "codex", "model": "--yolo"}`, `{"task": 1, "agent": "codex", "model": "a b"}`,
+		`{"task": 1, "agent": "codex", "effort": "\"low\""}`, `{"task": 1, "agent": "claude", "model": "big-1"}`} {
+		status, _ := b.request(b.info, http.MethodPost, "/api/start", body, nil)
+		equal(t, body, status, http.StatusBadRequest)
+	}
+	b.post(b.info, "/api/start", object{"task": 1, "agent": codex, "model": "big-1", "effort": "low"})
+	if out, err := b.launch(b.opened()[0]); err != nil {
+		t.Fatal(out, err)
+	}
+	equal(t, "the call", b.ran().Args[5:9], []string{"--model", "big-1", "-c", "model_reasoning_effort=low"})
+
+	// the page then shows no pickers, and Codex can still be started
+	b.ok(os.Remove(filepath.Join(b.dir, "bin", codex)))
+	status, _ := models()
+	equal(t, "without Codex", status, http.StatusConflict)
+}
+
+func TestARunInsideTheAgentIsNotTheAgent(t *testing.T) {
+	for _, name := range []string{claude, codex} {
+		t.Run(name, func(t *testing.T) {
+			b := newWriterOf(t, name)
+			b.mustReport("Reading", "stage", "analyzing")
+			b.say("k", "go on")
+			for _, inner := range []string{codex, claude} {
+				equal(t, "its stop", b.nested(inner, `{"hook_event_name": "Stop", "session_id": "n"}`, "turn"), "")
+				equal(t, "its beginning", b.nested(inner, began("startup", "n"), "turn"), "")
+				used := `{"hook_event_name": "PostToolUse", "session_id": "n"}`
+				equal(t, "its tool", b.nested(inner, used, "deliver", deliverWorking), "")
+				equal(t, "its prompt", b.nested(inner, toJSON(t, asked("ls", "")), "prompt"), "")
+			}
+			t.Setenv("CODEX_SESSION_ID", "n")
+			code, _, err := b.report("All done", "finish")
+			equal(t, "its report", []any{code, strings.Contains(err, "this run is not that agent")}, []any{1, true})
+			got := b.task()
+			equal(t, "the task", []any{got.State, got.Agent.Ending, got.Agent.Last.Text, got.Agent.Reachable, len(got.Agent.Prompts)},
+				[]any{"left", nil, "Reading", true, 0})
+			equal(t, "the text", b.fates(), []string{"waiting"})
+		})
+	}
+}
+
+func TestWhoCalledAHook(t *testing.T) {
+	// 1 runs the shell 2 of the agent 3
+	const agentPid, hookPid = 3, 9
+	for name, c := range map[string]struct {
+		all  map[int]relative
+		want bool
+	}{
+		"the agent":            {map[int]relative{3: {codex, 2}, 9: {"bash", 3}}, true},
+		"through a shell":      {map[int]relative{3: {codex, 2}, 8: {"sh", 3}, 9: {"bash", 8}}, true},
+		"an agent from npm":    {map[int]relative{3: {"node", 2}, 4: {codex, 3}, 9: {"bash", 4}}, true},
+		"a run inside it":      {map[int]relative{3: {codex, 2}, 4: {"zsh", 3}, 5: {codex, 4}, 9: {"bash", 5}}, false},
+		"another agent inside": {map[int]relative{3: {"2.1.0", 2}, 5: {claude, 3}, 9: {"bash", 5}}, false},
+		"a run inside npm's": {map[int]relative{3: {"node", 2}, 4: {codex, 3}, 5: {"zsh", 4}, 6: {"node", 5}, 7: {codex, 6},
+			9: {"bash", 7}}, false},
+		"another session": {map[int]relative{3: {codex, 2}, 4: {codex, 2}, 9: {"bash", 4}}, false},
+		"a lost parent":   {map[int]relative{3: {codex, 2}, 9: {"bash", 7}}, false},
+		"a circle":        {map[int]relative{3: {codex, 2}, 8: {"sh", 9}, 9: {"bash", 8}}, false},
+	} {
+		all := c.all
+		all[2] = relative{"zsh", 1}
+		equal(t, name, runsIn(all, hookPid, running{pid: agentPid, agent: codex}), c.want)
+	}
+}
+
+func TestACodexThatShowsNoSignNeedsTheUser(t *testing.T) {
+	const late = "UPDATE starts SET used = used - 60"
+	b := newAgent(t)
+	b.agent = codex
+	b.begin()
+	b.sql(late)
+	b.wait("the mark", func() bool { return b.task().State == "needs" })
+	got := b.task().Agent.Ending
+	equal(t, "ending", []any{got.Kind, strings.Contains(got.Text, "Open its session")}, []any{endUnstarted, true})
+	// the user answered what it asked
+	b.event(began("startup", "c1"))
+	after := b.task()
+	equal(t, "after the first event", []any{after.State, after.Agent.Ending, after.Agent.Reachable}, []any{"left", nil, true})
+
+	s := &server{store: b.store(migrations())}
+	for _, c := range []struct {
+		name    string
+		prepare []string
+		marked  bool
+	}{
+		{"it spoke up", []string{late}, false},
+		{"a start a moment ago", []string{fmt.Sprintf("UPDATE starts SET known = '', conversation = '', used = %f", now())}, false},
+		{"Claude", []string{late, "UPDATE starts SET agent = 'claude'"}, false},
+		{"a state that the user set", []string{"UPDATE starts SET agent = 'codex'", "UPDATE tasks SET state = 'waiting'"}, false},
+		{"no sign", []string{"UPDATE tasks SET state = 'left'"}, true},
+	} {
+		b.sql(c.prepare...)
+		b.ok(s.store.markUnstarted(t.Context(), now()-signWait.Seconds()))
+		equal(t, c.name, b.task().Agent.Ending != nil, c.marked)
+	}
+	// its hooks are missing, but it works
+	b.mustReport("x", "stage", "planning")
+	b.ok(s.store.markUnstarted(t.Context(), now()-signWait.Seconds()))
+	equal(t, "after a report", b.task().State, "left")
 }
 
 func TestTheAgentOfATestBuildReportsToItsStore(t *testing.T) {
@@ -224,7 +419,7 @@ func TestTheAgentOfATestBuildReportsToItsStore(t *testing.T) {
 	if out, err := b.launch(b.opened()[0]); err != nil {
 		t.Fatal(out, err)
 	}
-	equal(t, "the store of the agent", b.claude().Data, b.data)
+	equal(t, "the store of the agent", b.ran().Data, b.data)
 }
 
 func TestTheOwnBinaryComesFirstOnThePath(t *testing.T) {
@@ -352,12 +547,12 @@ func TestATaskHasOneLiveSession(t *testing.T) {
 	}
 
 	// agterm may run the command again after a relaunch
-	b.ok(os.Remove(filepath.Join(b.dir, "claude.json")))
+	b.ok(os.Remove(filepath.Join(b.dir, "agent.json")))
 	out, err := b.launch(first)
 	if err == nil || strings.Count(out, "\n") != 1 || !strings.Contains(out, "Press Start") {
 		t.Errorf("the used number: %q %v", out, err)
 	}
-	if _, err := os.Stat(filepath.Join(b.dir, "claude.json")); err == nil {
+	if _, err := os.Stat(filepath.Join(b.dir, "agent.json")); err == nil {
 		t.Error("the task began a second time")
 	}
 
@@ -402,7 +597,7 @@ func TestTheSessionOfADoneTaskCloses(t *testing.T) {
 func TestAStartUnderWayKeepsItsClaim(t *testing.T) {
 	b := newAgent(t)
 	st := b.store(migrations())
-	old, err := st.claimStart(t.Context(), 1, claude)
+	old, err := st.claimStart(t.Context(), 1, choice{agent: claude})
 	b.ok(err)
 	b.refuse("/api/start", object{"task": 1}, "being started")
 	// one that never got anywhere doesn't block the task forever
@@ -428,7 +623,7 @@ func TestAFailedStartCanBeRepeated(t *testing.T) {
 func TestAnAgentThatRunsWinsOverALateFailure(t *testing.T) {
 	b := newAgent(t)
 	st := b.store(migrations())
-	start, err := st.claimStart(t.Context(), 1, claude)
+	start, err := st.claimStart(t.Context(), 1, choice{agent: claude})
 	b.ok(err)
 	_, err = st.takeStart(t.Context(), start, "s9", pane, process{})
 	b.ok(err)
@@ -438,12 +633,17 @@ func TestAnAgentThatRunsWinsOverALateFailure(t *testing.T) {
 	equal(t, "open", b.task().Agent.Open, true)
 }
 
-func TestAMissingClaudeIsNamed(t *testing.T) {
+func TestAMissingAgentIsNamed(t *testing.T) {
 	b := newAgent(t)
-	b.post(b.info, "/api/start", object{"task": 1})
-	b.ok(os.Remove(filepath.Join(b.dir, "bin", claude)))
-	if out, err := b.launch(b.opened()[0]); err == nil || !strings.Contains(out, "no program claude") {
-		t.Errorf("got %q %v", out, err)
+	for i, name := range []string{claude, codex} {
+		b.post(b.info, "/api/start", object{"task": 1, "agent": name})
+		equal(t, "sessions", len(b.opened()), i+1)
+		b.ok(os.Remove(filepath.Join(b.dir, "bin", name)))
+		if out, err := b.launch(b.opened()[i]); err == nil || !strings.Contains(out, "no program "+name) {
+			t.Errorf("got %q %v", out, err)
+		}
+		// the task can be started again
+		b.wait("the end", func() bool { return b.task().Agent.Ending != nil })
 	}
 }
 

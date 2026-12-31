@@ -159,7 +159,7 @@ Helpers for [agterm](https://github.com/umputun/agterm): review a plan, a docume
 | [`handoff`](plugins/agterm/skills/handoff/SKILL.md) | Sends a plan from `docs/plans/` to a fresh agterm session on Claude or Codex. Explicit-only: `/agterm:handoff [plan-file]`. |
 | [`spawn-session`](plugins/agterm/skills/spawn-session/SKILL.md) | Sends an arbitrary task to a fresh agterm session on Claude or Codex. Also triggers from natural language ("spawn a new session for this"). |
 | [`sidebar-panel`](plugins/agterm/skills/sidebar-panel/SKILL.md) | Docks a panel at the bottom of the sidebar in every open window: an inbox of pushed branches with their CI state, above the usage limits. See [Sidebar panel](#sidebar-panel). Explicit-only: `/agterm:sidebar-panel`, so its description costs no context. |
-| [`tasks`](plugins/agterm/skills/tasks/SKILL.md) | Sets up and opens TaskHub, a list of all your tasks in a sidebar row of its own, with a shortcut. A button on a task starts Claude on it, and you answer its questions right there. See [TaskHub](#taskhub). Explicit-only: `/agterm:tasks`. |
+| [`tasks`](plugins/agterm/skills/tasks/SKILL.md) | Sets up and opens TaskHub, a list of all your tasks in a sidebar row of its own, with a shortcut. A button on a task starts Claude or Codex on it, and you answer its questions right there. See [TaskHub](#taskhub). Explicit-only: `/agterm:tasks`. |
 | [`add-task`](plugins/agterm/skills/add-task/SKILL.md) | Adds a task to TaskHub without starting it. Triggers on "add this to TaskHub", "put this on my list", "add a task for this" and similar. |
 | [`mailbox-chat`](plugins/agterm/skills/mailbox-chat/SKILL.md) | A live back-and-forth with the agent in the other pane of the split, usually Codex, through agterm's pane mailboxes. Triggers on "ask codex …", "discuss this with codex", "get a second opinion from codex", "chat with claude" and similar. With no Codex beside it, Claude opens the split and starts one. `/planning:review-plan` uses it to have Codex review a plan. See [Mailbox chat](#mailbox-chat) for the one-time setup. |
 
@@ -167,7 +167,7 @@ Helpers for [agterm](https://github.com/umputun/agterm): review a plan, a docume
 
 A Claude session started by `handoff` or `spawn-session` knows which session started it: its prompt ends with a plain "Spawned from Claude session <name>." line (the name comes from `ListAgents`). The line carries no instruction, so the new session messages the parent only when you tell it to. Codex sessions don't get the footer.
 
-A PreToolUse hook ([`approve-overlay`](plugins/agterm/scripts/approve-overlay.sh)) approves the `webrev`, `overlay`, `spawn-session`, `sidebar-panel` and `tasks` skills' own script calls, so they work in auto mode with no permission rule in settings. The hook approves only a single plain call of the plugin's `webrev.py` with `review`, `wait`, `result` or `reply`, of its `overlay.sh` with `html` or `url`, or of its `limits-panel.py` with `setup`, and stays silent for anything else. It also approves exactly `taskhub setup` and `taskhub open`; your `PATH` decides which `taskhub` that is. The same goes for an agent's reports, `taskhub stage <name>`, `taskhub plan <number>`, `taskhub need` and `taskhub finish`, but only with their text in one quoted heredoc and nothing after it. `taskhub add <folder>` is approved in the same form, with one folder that holds no shell expansion. It also approves `agterm-spawn.sh` and `codex-spawn.sh` called with three or four double-quoted arguments that hold no shell metacharacters. The fourth argument may only be empty or `--model <name>`, because the script types it into the new session's shell. A saved "don't ask again" rule can't do this: the script path holds the plugin version. The handoff scripts still ask, because they start a session that edits without asking. `overlay.sh` only ever runs `agtermctl session overlay open` against `$AGTERM_SESSION_ID`, and fails with a clear message outside agterm or when an overlay is already open. It can't run arbitrary programs; use agterm's own `agterm` skill for that.
+A PreToolUse hook ([`approve-overlay`](plugins/agterm/scripts/approve-overlay.sh)) approves the `webrev`, `overlay`, `spawn-session`, `sidebar-panel` and `tasks` skills' own script calls, so they work in auto mode with no permission rule in settings. The hook approves only a single plain call of the plugin's `webrev.py` with `review`, `wait`, `result` or `reply`, of its `overlay.sh` with `html` or `url`, or of its `limits-panel.py` with `setup`, and stays silent for anything else. It also approves exactly `taskhub setup` and `taskhub open`; your `PATH` decides which `taskhub` that is. The same goes for an agent's reports, `taskhub stage <name>`, `taskhub plan <number>`, `taskhub need` and `taskhub finish`, but only with their text in one quoted heredoc and nothing after it. In Codex, it approves these commands when Codex asks for permission. `taskhub add <folder>` is approved in the same form, with one folder that holds no shell expansion. It also approves `agterm-spawn.sh` and `codex-spawn.sh` called with three or four double-quoted arguments that hold no shell metacharacters. The fourth argument may only be empty or `--model <name>`, because the script types it into the new session's shell. A saved "don't ask again" rule can't do this: the script path holds the plugin version. The handoff scripts still ask, because they start a session that edits without asking. `overlay.sh` only ever runs `agtermctl session overlay open` against `$AGTERM_SESSION_ID`, and fails with a clear message outside agterm or when an overlay is already open. It can't run arbitrary programs; use agterm's own `agterm` skill for that.
 
 In a session that TaskHub started, more hook lines ([`taskhub-turn`](plugins/agterm/scripts/taskhub-turn.sh)) hand Claude's turns, tool calls and permission prompts to `taskhub`. A `PermissionRequest` hook waits there for your click in TaskHub. It answers nothing by itself, and in any other session these lines do nothing.
 
@@ -301,14 +301,35 @@ web 2
 - **Silence turns the row orange too.** The row says why: Claude ended its turn without a report, hit an error or a usage limit, was interrupted with Esc, lost the task because its conversation was cleared, or is gone because its session closed. The opened task shows Claude's last message. Your next prompt in the session clears it, and so does the next report.
 - **Work in the background is not silence.** While a command still runs after the turn, the row names that command.
 
-Your texts stay in the store of TaskHub. The plugin's hooks fetch them with `taskhub deliver`, and the pane's [mailbox](#mailbox-chat) only carries a ring that wakes Claude:
+**Codex can work on a task too.** Open the task and press "Start Codex"; "Start" on the row is always Claude. Codex needs the agterm plugin as well, in the same version, and keeps its own copy of it. Two pickers beside the button choose the model and the thinking level. They begin at your Codex settings, and a choice counts for that one task. Without a list of models from Codex there are no pickers, and "Start Codex" still works.
 
 ```
-page ──▶ store ◀── taskhub deliver ◀── hook, when Claude waits or after its tool calls
-  └────▶ ring ──▶ pane mailbox ──▶ wakes a Claude that waits
+[Start Claude]  [Start Codex]  [GPT-6.1 Terra (default) ⌄]  [medium (default) ⌄]
 ```
 
-Claude reports with these commands, which work only in a session that TaskHub started:
+A Codex task reports, asks and takes your texts like one of Claude. These things differ:
+
+- **A permission prompt shows in TaskHub only.** The session shows just that a hook runs. "Open the session" on the task gives the prompt back, and the dialog then appears there. Without a running TaskHub it appears there by itself.
+- **There is no "Always allow",** because Codex takes no rule from a hook. Use the dialog in the session for that.
+- **With automatic review in Codex,** TaskHub still asks you first. Codex doesn't tell a hook which requests it would review itself.
+- **After Esc,** a text from TaskHub waits until your next prompt in the session.
+- **A background command doesn't count as work after the turn,** because Codex doesn't go on when it ends.
+- **"Codex has not begun"** means that no sign came within about 20 seconds. Codex may ask something in its session, or the plugin is missing there.
+
+TaskHub starts Codex with these flags, for that one session only:
+
+- `--dangerously-bypass-hook-trust`: an update of a plugin doesn't stop the task with a question about hooks. The price is that every enabled hook runs without your review and outside the sandbox. That includes hooks of other plugins and of the repo's own `.codex` folder, so start Codex only in folders that you trust.
+- `--ask-for-approval on-request`: Codex asks when it needs more than its sandbox allows, whatever your settings say. Without it, Codex refuses that by itself in a folder it doesn't know, and no report gets through.
+- `--no-daemon`: its reports land on its own task.
+
+Your texts stay in the store of TaskHub. The plugin's hooks fetch them with `taskhub deliver`. Only a ring without the text wakes the agent, through the pane's [mailbox](#mailbox-chat) for Claude and through `codex queue` for Codex:
+
+```
+page ──▶ store ◀── taskhub deliver ◀── hook, when the agent waits or after its tool calls
+  └────▶ ring ──▶ pane mailbox or codex queue ──▶ wakes an agent that waits
+```
+
+The agent reports with these commands, which work only in a session that TaskHub started:
 
 | Command | State of the task |
 |---|---|

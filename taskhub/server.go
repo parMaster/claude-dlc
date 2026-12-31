@@ -408,6 +408,10 @@ func (s *server) read(r *http.Request) (any, error) {
 			result["tasks"], result["drafts"], result["folders"], result["project"] = snap.Tasks, snap.Drafts, snap.Folders, snap.Project
 		}
 		return result, nil
+	case "/api/models":
+		found, err := codexModels(r.Context())
+		name, effort := codexSettings()
+		return object{"models": found, "model": name, "effort": effort}, err
 	case "/api/devices":
 		return s.panel(r.Context())
 	case "/api/suggestions":
@@ -422,6 +426,7 @@ type change struct {
 	Colors                                                theme
 	Text                                                  *string
 	Key, Title, Project, State, Name, Folder, As, Address string
+	Agent, Model, Effort                                  string
 	Task, Question, Message, Prompt, Review, Device       int64
 	Answer, Typed, On                                     bool
 }
@@ -485,7 +490,7 @@ func (s *server) write(r *http.Request) (any, error) {
 func (s *server) writeAgent(ctx context.Context, path string, body *change) error {
 	switch path {
 	case "/api/start":
-		return s.startTask(ctx, body.Task)
+		return s.startTask(ctx, body.Task, choice{body.Agent, body.Model, body.Effort})
 	case "/api/open":
 		return s.openTask(ctx, body.Task)
 	case "/api/close":

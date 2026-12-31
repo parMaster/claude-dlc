@@ -22,18 +22,46 @@ const batch = `{"hook_event_name": "PostToolBatch", "session_id": "c1", "tool_ca
 // newWriter is a box whose agent runs in the conversation c1 and can take texts.
 func newWriter(t *testing.T) *agentBox {
 	t.Helper()
+	return newWriterOf(t, claude)
+}
+
+func newWriterOf(t *testing.T, name string) *agentBox {
+	t.Helper()
 	b := newAgent(t)
-	t.Setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "c1")
+	b.agent = name
+	b.converse("c1")
 	b.begin()
 	b.event(began("startup", "c1"))
 	return b
 }
 
+// converse makes the commands of this test run in that conversation of the agent.
+func (b *agentBox) converse(id string) {
+	b.Helper()
+	if b.agent == codex {
+		b.Setenv("CODEX_SESSION_ID", id)
+		return
+	}
+	b.Setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
+	b.Setenv("CLAUDE_CODE_SESSION_ID", id)
+}
+
+// rung returns the rings that a Codex got.
+func (b *agentBox) rung() []string {
+	b.Helper()
+	data, err := os.ReadFile(filepath.Join(b.dir, "queue.log"))
+	if err != nil {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+}
+
 // send writes a text and waits until it was rung for, so no ring is under way when the test ends.
 func (b *agentBox) send(body object) {
 	b.Helper()
-	rings := func() int { return strings.Count(b.read(filepath.Join(b.dir, "calls.log")), "msg send") }
+	rings := func() int {
+		return strings.Count(b.read(filepath.Join(b.dir, "calls.log")), "msg send") + len(b.rung())
+	}
 	before := rings()
 	b.post(b.info, "/api/message", body)
 	if all := b.task().Messages; all[len(all)-1].State == messageWaiting {
@@ -140,7 +168,7 @@ func TestAStaleTextComesBack(t *testing.T) {
 		"clear":   {func(b *agentBox) { b.event(began("clear", "c2")) }, cleared, cleared},
 		"clear and report": {func(b *agentBox) {
 			b.event(began("clear", "c2"))
-			b.Setenv("CLAUDE_CODE_SESSION_ID", "c2")
+			b.converse("c2")
 			b.mustReport("x", "stage", "planning")
 		}, cleared, cleared},
 		"gone": {func(b *agentBox) {
@@ -148,16 +176,128 @@ func TestAStaleTextComesBack(t *testing.T) {
 			b.wait("the end", func() bool { return b.task().Agent.Ending != nil })
 		}, "returned the agent is gone", "returned the agent is gone"},
 	} {
-		t.Run(name, func(t *testing.T) {
-			b := newWriter(t)
-			b.mustReport("Go?", "need")
-			b.say("a", "yes")
-			b.send(object{"task": 1, "key": "b", "text": "and tidy up", "question": b.task().Agent.Asked})
-			c.change(b)
-			b.take(deliverIdle)
-			equal(t, name, b.fates(), []string{c.answer, c.other})
+		for _, agent := range []string{claude, codex} {
+			t.Run(name+" "+agent, func(t *testing.T) {
+				b := newWriterOf(t, agent)
+				b.mustReport("Go?", "need")
+				b.say("a", "yes")
+				b.send(object{"task": 1, "key": "b", "text": "and tidy up", "question": b.task().Agent.Asked})
+				c.change(b)
+				if agent == claude {
+					b.take(deliverIdle)
+				} else {
+					// a ring for texts that all came back costs no turn
+					_, out, _ := b.report(rang, "deliver", deliverWorking)
+					equal(t, "blocked", strings.HasPrefix(out, `{"decision":"block"`), c.other != "delivered")
+				}
+				equal(t, name, b.fates(), []string{c.answer, c.other})
+			})
+		}
+	}
+}
+
+// rang is the event of a ring that reaches Codex.
+const rang = `{"hook_event_name": "UserPromptSubmit", "session_id": "c1", "turn_id": "t", "prompt": "[task list ring] The user wrote"}`
+
+func TestARingBringsTheTextToCodex(t *testing.T) {
+	b := newWriterOf(t, codex)
+	b.mustReport("Which color?\n- red", "need")
+	b.event(stop)
+	b.calls("")
+	b.say("k", nasty)
+	equal(t, "the ring", b.rung(), []string{"queue|--thread|c1|--message|" + ring})
+	equal(t, "agterm's mailbox", strings.Contains(b.read(filepath.Join(b.dir, "calls.log")), "msg send"), false)
+
+	var got struct {
+		HookSpecificOutput struct{ HookEventName, AdditionalContext string }
+	}
+	_, out, _ := b.report(rang, "deliver", deliverWorking)
+	b.ok(json.Unmarshal([]byte(out), &got))
+	equal(t, "event", got.HookSpecificOutput.HookEventName, "UserPromptSubmit")
+	text := got.HookSpecificOutput.AdditionalContext
+	if !strings.Contains(text, "your question: Which color?\n\n"+nasty) || !strings.HasSuffix(text, reminder(codex)) ||
+		length(text) > maxDelivery {
+		t.Errorf("got %q", text)
+	}
+	equal(t, "state and fate", append(b.fates(), b.task().State), []string{"delivered", "left"})
+
+	// a second ring for the same text changes nothing, not even the mark of a turn that ended in silence
+	b.event(stop)
+	for range 2 {
+		_, out, _ = b.report(rang, "deliver", deliverWorking)
+		equal(t, "blocked", strings.HasPrefix(out, `{"decision":"block"`), true)
+		after := b.task()
+		equal(t, "the mark", []string{after.State, after.Agent.Ending.Kind}, []string{"needs", endSilent})
+	}
+	// a prompt of the user begins a turn, and brings what waits along
+	b.say("k2", "and blue")
+	_, out, _ = b.report(`{"hook_event_name": "UserPromptSubmit", "session_id": "c1", "prompt": "go on"}`, "deliver", deliverWorking)
+	equal(t, "with the user's prompt", strings.Contains(out, "and blue"), true)
+	equal(t, "ending", b.task().Agent.Ending, nil)
+	_, out, _ = b.report(`{"hook_event_name": "UserPromptSubmit", "session_id": "c1", "prompt": "go on"}`, "deliver", deliverWorking)
+	equal(t, "nothing left", out, "")
+
+	// without the store, the ring still costs no turn
+	b.ok(os.Rename(b.db, b.db+".away"))
+	code, out, _ := b.report(rang, "deliver", deliverWorking)
+	equal(t, "without the store", []any{code, strings.HasPrefix(out, `{"decision":"block"`)}, []any{0, true})
+}
+
+func TestAWorkingCodexGetsTheTextOnce(t *testing.T) {
+	b := newWriterOf(t, codex)
+	b.say("k", "paint it blue")
+	inputs := []string{rang, `{"hook_event_name": "PostToolUse", "session_id": "c1", "tool_name": "Bash", "tool_input": {"command": "ls"}}`}
+	got := make([]string, 6)
+	var all sync.WaitGroup
+	for i := range got {
+		hook := b.process("deliver", deliverWorking)
+		hook.Stdin = strings.NewReader(inputs[i%len(inputs)])
+		all.Go(func() {
+			out, err := hook.Output()
+			if err != nil {
+				t.Error(err)
+			}
+			got[i] = string(out)
 		})
 	}
+	all.Wait()
+	equal(t, "deliveries", strings.Count(strings.Join(got, ""), "paint it blue"), 1)
+}
+
+func TestATextForCodexWaitsWhenTheRingIsLost(t *testing.T) {
+	for name, event := range map[string]string{"interrupted": interrupt, "error": failure} {
+		b := newWriterOf(t, codex)
+		b.ok(os.Remove(filepath.Join(b.dir, "bin", codex)))
+		b.event(event)
+		b.post(b.info, "/api/message", object{"task": 1, "key": "k", "text": "go on"})
+		equal(t, name, b.fates(), []string{"waiting"})
+	}
+	// after a clear, the page says that the agent forgot the task, and the text is not lost
+	b := newWriterOf(t, codex)
+	b.say("k", "go on")
+	b.event(began("clear", "c2"))
+	equal(t, "after a clear", b.fates(), []string{"returned the conversation was cleared"})
+}
+
+func TestHowATurnOfCodexEnds(t *testing.T) {
+	b := newWriterOf(t, codex)
+	for _, c := range []struct{ event, state, kind string }{
+		{`{"hook_event_name": "Stop", "session_id": "c1", "turn_id": "t", "last_assistant_message": "x"}`, "needs", endSilent},
+		{`{"hook_event_name": "Interrupt", "session_id": "c1", "turn_id": "t"}`, "needs", endInterrupted},
+		{began("clear", "c2"), "needs", endCleared},
+		{began("resume", "c1"), "left", ""},
+		{`{"hook_event_name": "SubagentStop", "session_id": "c1", "agent_id": "a1"}`, "left", ""},
+	} {
+		b.sql("UPDATE starts SET ending = '', marked = 0", "UPDATE tasks SET state = 'left'")
+		b.event(c.event)
+		got, kind := b.task(), ""
+		if got.Agent.Ending != nil {
+			kind = got.Agent.Ending.Kind
+		}
+		equal(t, c.event, []string{got.State, kind}, []string{c.state, c.kind})
+	}
+	b.sql("UPDATE starts SET born = born - 60")
+	b.wait("the end", func() bool { got := b.task(); return got.State == "needs" && got.Agent.Ending.Kind == endGone })
 }
 
 func TestANewerStartSendsTextsBack(t *testing.T) {
@@ -234,7 +374,7 @@ func TestAWorkingAgentGetsTheTextAsJSON(t *testing.T) {
 	}
 	b.ok(json.Unmarshal([]byte(b.take(deliverWorking)), &got))
 	equal(t, "event", got.HookSpecificOutput.HookEventName, "PostToolBatch")
-	if !strings.HasSuffix(got.HookSpecificOutput.AdditionalContext, "\n\n"+nasty+"\n\n"+reminder()) {
+	if !strings.HasSuffix(got.HookSpecificOutput.AdditionalContext, "\n\n"+nasty+"\n\n"+reminder(claude)) {
 		t.Errorf("got %q", got.HookSpecificOutput.AdditionalContext)
 	}
 	equal(t, "nothing left", b.take(deliverWorking), "")
@@ -320,7 +460,7 @@ func TestAnOpenQuestionOfVersion3StaysOpen(t *testing.T) {
 		`INSERT INTO reports (task, start, kind, stage, text, answers, recommended, created) VALUES (1, 1, 'need', '', 'Go?', '[]', -1, 3)`)
 	st := b.store(migrations())
 	equal(t, "question", b.snapshot(st).Tasks[0].Agent.Question, 1)
-	_, err := st.addReport(t.Context(), "s", "p", "c1", &report{Kind: kindFinish, Text: "After"})
+	_, err := st.addReport(t.Context(), "s", "p", speaker{claude, "c1"}, &report{Kind: kindFinish, Text: "After"})
 	b.ok(err)
 	got := b.snapshot(st).Tasks[0]
 	equal(t, "state", got.State, "done")

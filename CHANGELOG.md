@@ -4,6 +4,30 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## taskhub 0.10.0 - 2026-12-31
+
+Update the agterm plugin to 4.10.0 together with this, in Claude and in Codex. Without it, a Codex task shows no
+reports, prompts or answers.
+
+- "Start Codex" in an opened task runs Codex on it. It reports, asks, and takes your texts like Claude does. "Start" on
+  the row stays Claude.
+- Two pickers beside it choose the model and the thinking level for that one task. They begin at your Codex settings.
+- Codex's permission prompts are answered in TaskHub with "Allow once" or "Refuse". "Open the session" gives the
+  dialog back to the session.
+- TaskHub starts Codex with `--dangerously-bypass-hook-trust`, so a plugin update doesn't stop a task with a question.
+  Every enabled hook then runs there without a review. The README says what that means.
+- A Codex that gives no sign for about 20 seconds after its start turns the row orange.
+- A `claude` or `codex` that an agent runs by itself no longer changes the task, neither by its hooks nor by a report.
+
+## agterm 4.10.0 - 2026-12-31
+
+Update `taskhub` to 0.10.0 together with this, and update the plugin in Codex too.
+
+- The hooks work in a Codex session that TaskHub started. They tell TaskHub when a turn begins and ends, hand over your
+  texts, and pass on permission prompts. In any other Codex session they do nothing.
+- The hook approves the exact report commands when Codex asks for permission. Before, Codex showed "Hook failed" for
+  each of them.
+
 ## taskhub 0.9.0 - 2026-12-31
 
 - "Close the session" in the details of a done task closes its agterm session, also from a tablet. The task and its

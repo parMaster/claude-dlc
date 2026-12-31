@@ -164,7 +164,7 @@ func TestAnAgentOfVersion2CanStillReport(t *testing.T) {
 	all, err := st.watched(t.Context())
 	b.ok(err)
 	equal(t, "watched agents", len(all), 0)
-	_, err = st.addReport(t.Context(), "s", "p", "", &report{Kind: kindFinish, Text: "After"})
+	_, err = st.addReport(t.Context(), "s", "p", speaker{}, &report{Kind: kindFinish, Text: "After"})
 	b.ok(err)
 	equal(t, "state", b.snapshot(st).Tasks[0].State, "done")
 }
