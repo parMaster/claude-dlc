@@ -4,6 +4,12 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## taskhub 0.9.0 - 2026-12-31
+
+- "Close the session" in the details of a done task closes its agterm session, also from a tablet. The task and its
+  result stay. Undo in agterm brings the session back for a moment.
+- A session with companions has to be closed in agterm, because they would close with it.
+
 ## taskhub 0.8.2 - 2026-12-31
 
 - A tablet shows TaskHub and reviews in the colors that agterm uses on the Mac, instead of black and white. TaskHub in

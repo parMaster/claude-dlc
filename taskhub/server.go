@@ -488,6 +488,8 @@ func (s *server) writeAgent(ctx context.Context, path string, body *change) erro
 		return s.startTask(ctx, body.Task)
 	case "/api/open":
 		return s.openTask(ctx, body.Task)
+	case "/api/close":
+		return s.closeTask(ctx, body.Task)
 	case "/api/message":
 		return s.writeTo(ctx, draftedMessage{key: body.Key, text: body.text(), task: body.Task, question: body.Question,
 			resend: body.Message, answer: body.Answer, typed: body.Typed})

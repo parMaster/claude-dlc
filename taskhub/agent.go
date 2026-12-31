@@ -95,7 +95,7 @@ func (s *server) startTask(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	session, err := newSession(ctx, w, id, agentCommand(s.binary, start))
+	session, err := newSession(ctx, &w, id, agentCommand(s.binary, start))
 	if err != nil {
 		// agterm may have opened the session and only answered too late
 		dropped, dropErr := s.store.dropStart(ctx, start)
@@ -108,7 +108,7 @@ func (s *server) startTask(ctx context.Context, id int64) error {
 }
 
 // newSession opens a background session in the project's workspace and returns its id.
-func newSession(ctx context.Context, w work, id int64, command string) (string, error) {
+func newSession(ctx context.Context, w *work, id int64, command string) (string, error) {
 	var opened struct{ ID string }
 	err := agtermJSON(ctx, &opened, "session", "new", "--no-select", "--workspace-name", w.project, "--create-workspace",
 		"--cwd", w.folder, "--name", fmt.Sprintf("Task #%d", id), "--command", command, "--wait", "--json")
@@ -142,6 +142,38 @@ func (s *server) openTask(ctx context.Context, id int64) error {
 		return err
 	}
 	return show(ctx, found)
+}
+
+// closeTask closes the session of a finished task. One that is closed already is fine.
+func (s *server) closeTask(ctx context.Context, id int64) error {
+	// a start must not take the session for a live one while it closes
+	s.starting.Lock()
+	defer s.starting.Unlock()
+	w, err := s.store.work(ctx, id)
+	if err != nil {
+		return err
+	}
+	if w.session == "" {
+		return userError(fmt.Sprintf("#%d has no session yet.", id))
+	}
+	// the page may not know yet that the agent works again
+	if w.state != stateDone {
+		return userError(fmt.Sprintf("#%d is not done, so its session stays open.", id))
+	}
+	everything, err := sessions(ctx)
+	if err != nil {
+		return err
+	}
+	if found := find(everything, w.session); found != nil {
+		// closing a session closes its companions too, and those may hold other work
+		if slices.ContainsFunc(everything, func(other *session) bool { return other.Parent == found.ID }) {
+			return userError(fmt.Sprintf("The session of #%d has companions, which would close with it. Close it in agterm.", id))
+		}
+		if _, err := agterm(ctx, at(found.ID, found.window, "session", "close", "--undoable")...); err != nil {
+			return err
+		}
+	}
+	return s.store.markSession(ctx, w.start, false)
 }
 
 // --- the folder of a project

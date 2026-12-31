@@ -320,8 +320,8 @@ func (s *server) updateAccess(ctx context.Context) error {
 
 // onDevices are the writes that a device may send. Everything else belongs to TaskHub in agterm.
 func onDevices() []string {
-	return []string{"/api/task", "/api/note", "/api/state", "/api/draft", "/api/folder", "/api/start", "/api/message", "/api/put-away",
-		"/api/prompt", "/api/cancel-review", "/api/review-page", "/api/submit-review"}
+	return []string{"/api/task", "/api/note", "/api/state", "/api/draft", "/api/folder", "/api/start", "/api/close", "/api/message",
+		"/api/put-away", "/api/prompt", "/api/cancel-review", "/api/review-page", "/api/submit-review"}
 }
 
 // forDevices answers at the address for devices. The secret of the server is worth nothing there.

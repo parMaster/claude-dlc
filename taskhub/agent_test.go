@@ -374,6 +374,31 @@ func TestATaskHasOneLiveSession(t *testing.T) {
 	}
 }
 
+func TestTheSessionOfADoneTaskCloses(t *testing.T) {
+	b := newAgent(t)
+	b.refuse("/api/close", object{"task": 1}, "no session")
+	b.begin()
+	b.refuse("/api/close", object{"task": 1}, "not done")
+	equal(t, "sessions of a task that isn't done", len(b.opened()), 1)
+
+	b.mustReport("Done.", "finish")
+	own := b.opened()[0]
+	companion := plain("s2")
+	companion["parent"] = own["id"]
+	b.windows(window("w1", plain("s1"), own, companion))
+	b.refuse("/api/close", object{"task": 1}, "companions")
+	equal(t, "sessions with a companion", len(b.opened()), 1)
+
+	b.windows(window("w1", plain("s1"), own))
+	b.post(b.info, "/api/close", object{"task": 1})
+	equal(t, "sessions after the close", len(b.opened()), 0)
+	got := b.task()
+	equal(t, "the task", []any{got.State, got.Agent.Open, got.Agent.Result.Text}, []any{"done", false, "Done."})
+
+	// it may have been closed in agterm before
+	b.post(b.info, "/api/close", object{"task": 1})
+}
+
 func TestAStartUnderWayKeepsItsClaim(t *testing.T) {
 	b := newAgent(t)
 	st := b.store(migrations())

@@ -153,10 +153,11 @@ const (
 	stageWaiting = "waiting"
 )
 
-// The states of a task that TaskHub sets by itself. The others are "waiting" and "done".
+// The states of a task. One more is "waiting", which is named like its stage.
 const (
 	stateLeft  = "left"
 	stateNeeds = "needs"
+	stateDone  = "done"
 )
 
 // How a turn ended without a report. Only the first of them is no silence.
@@ -202,7 +203,7 @@ func (r *report) state() string {
 	case r.Kind == kindNeed:
 		return stateNeeds
 	case r.Kind == kindFinish:
-		return "done"
+		return stateDone
 	case r.Stage == stageWaiting:
 		return stageWaiting
 	}
@@ -436,7 +437,7 @@ func (s *store) addNote(ctx context.Context, key string, id int64, text string) 
 
 func (s *store) setState(ctx context.Context, id int64, state string) error {
 	switch state {
-	case stateLeft, stateNeeds, stageWaiting, "done":
+	case stateLeft, stateNeeds, stageWaiting, stateDone:
 	default:
 		return badRequestError("unknown state")
 	}
@@ -763,7 +764,7 @@ func sameFolder(a, b string) bool {
 
 // work is what a start needs to know about a task.
 type work struct {
-	project, folder string
+	project, folder, state string
 	// session is the newest one that was opened for the task, by the start with that number; "" when there is none
 	session string
 	process process
@@ -772,11 +773,11 @@ type work struct {
 
 func (s *store) work(ctx context.Context, id int64) (work, error) {
 	var w work
-	err := s.db.QueryRowContext(ctx, `SELECT t.project, coalesce(p.folder, ''), coalesce(s.session, ''), coalesce(s.id, 0),
+	err := s.db.QueryRowContext(ctx, `SELECT t.project, t.state, coalesce(p.folder, ''), coalesce(s.session, ''), coalesce(s.id, 0),
 		coalesce(s.pid, 0), coalesce(s.born, 0) FROM tasks t
 		LEFT JOIN projects p ON p.name = t.project LEFT JOIN starts s ON s.task = t.id AND s.session != ''
 		WHERE t.id = ? ORDER BY s.id DESC LIMIT 1`, id).
-		Scan(&w.project, &w.folder, &w.session, &w.start, &w.process.pid, &w.process.born)
+		Scan(&w.project, &w.state, &w.folder, &w.session, &w.start, &w.process.pid, &w.process.born)
 	if errors.Is(err, sql.ErrNoRows) {
 		return w, badRequestError("no such task")
 	}

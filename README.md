@@ -296,6 +296,7 @@ web 2
 - **After Esc,** only a text you write later wakes Claude. An older one waits for the next turn.
 - **Open shows the session.** You can answer there too. When the session is closed, the button turns back into Start.
 - **When Claude is finished,** the task moves to "done" and keeps the result.
+- **Close a session you no longer need.** Open the done task and press "Close the session". Claude ends with it, and the task stays. Undo in agterm (Cmd-Z) brings the session back for a moment, unless agterm's settings turn undo off. A session with companions has to be closed in agterm, because they would close too.
 - **The opened task lists the steps,** if Claude reported some, and marks the ones that are done.
 - **Silence turns the row orange too.** The row says why: Claude ended its turn without a report, hit an error or a usage limit, was interrupted with Esc, lost the task because its conversation was cleared, or is gone because its session closed. The opened task shows Claude's last message. Your next prompt in the session clears it, and so does the next report.
 - **Work in the background is not silence.** While a command still runs after the turn, the row names that command.
@@ -372,7 +373,7 @@ A tablet can use TaskHub in its browser, over a VPN in which this Mac has a fixe
 2. Press "Devices" at the top of TaskHub, then "Switch on". The address of TaskHub appears.
 3. Press "Pair a device", open the address on the tablet, and type the code. It works once, for 5 minutes.
 
-You can add and start tasks there, answer questions and permission prompts, and review documents. What needs agterm on the screen stays on the Mac: opening a session, question dialogs, and prompts that are too long to show. The Mac has to be awake, with the VPN connected and the server of TaskHub running.
+You can add and start tasks there, close the sessions of done tasks, answer questions and permission prompts, and review documents. What needs agterm on the screen stays on the Mac: opening a session, question dialogs, and prompts that are too long to show. The Mac has to be awake, with the VPN connected and the server of TaskHub running.
 
 - **Whoever holds a paired device can start agents and approve commands.** "Remove" in the panel shuts a device out at once. A device that isn't paired gets an empty page.
 - **The page is plain http inside the VPN.** Whoever runs the VPN server could read along.
