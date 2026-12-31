@@ -75,17 +75,17 @@ if REST=$(strip_prefix python3 limits-panel.py); then
 fi
 
 # taskhub, a binary the user installed: only the bare `setup` and `open`, which write
-# the list's own files and show it. Its name is looked up on the PATH, like python3.
+# TaskHub's own files and show it. Its name is looked up on the PATH, like python3.
 case "$COMMAND" in
-  "taskhub setup" | "taskhub open") allow "agterm task list: set up and open it" ;;
+  "taskhub setup" | "taskhub open") allow "TaskHub: set up and open it" ;;
   # An agent's reports on its own task, and `add` with one folder, plain or in double
   # quotes, which only writes a task down. taskhub checks the name of the stage.
   # `taskhub agent` starts an agent, and no agent has a reason to call it.
   "taskhub "*)
     CALL=$(before_heredoc "$COMMAND")
-    [[ "$CALL" =~ ^taskhub\ (stage\ [a-z]+|plan\ [0-9]+|need|finish)$ ]] && allow "agterm task list: report on this session's task"
+    [[ "$CALL" =~ ^taskhub\ (stage\ [a-z]+|plan\ [0-9]+|need|finish)$ ]] && allow "TaskHub: report on this session's task"
     PLAIN='[A-Za-z0-9/._~-]+' QUOTED='"[^"$`\]+"'
-    [[ "$CALL" =~ ^taskhub\ add\ ($PLAIN|$QUOTED)$ ]] && allow "agterm task list: add a task without starting it"
+    [[ "$CALL" =~ ^taskhub\ add\ ($PLAIN|$QUOTED)$ ]] && allow "TaskHub: add a task without starting it"
     exit 0
     ;;
 esac

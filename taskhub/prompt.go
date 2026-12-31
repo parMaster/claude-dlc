@@ -24,14 +24,14 @@ import (
 const (
 	// The waiting command looks for an answer this often.
 	promptPoll = 300 * time.Millisecond
-	// Nobody reads more than this, in characters, so a longer input can't be allowed from the list.
+	// Nobody reads more than this, in characters, so a longer input can't be allowed from TaskHub.
 	maxInput = 200_000
 
 	askTool  = "AskUserQuestion"
 	planTool = "ExitPlanMode"
 	bashTool = "Bash"
 
-	refusedInList = messageLabel + " The user refused this in the task list."
+	refusedInList = messageLabel + " The user refused this in TaskHub."
 
 	errAnswered = userError("This was answered already.")
 )
@@ -44,7 +44,7 @@ const (
 	promptAnswered = "answered"
 	// Only the session can answer.
 	promptInSession = "session"
-	// It was allowed in the list, and its tool still runs. Its end must not settle an equal prompt.
+	// It was allowed in TaskHub, and its tool still runs. Its end must not settle an equal prompt.
 	promptAllowed = "allowed"
 	promptSettled = "settled"
 )
@@ -154,7 +154,7 @@ func newPrompt(e *turnEvent, waiter process) (*permission, error) {
 	if p.agent == "" {
 		p.Subagent = ""
 	}
-	// the session shows no dialog of a background subagent while a command waits, and this one can't be answered in the list
+	// the session shows no dialog of a background subagent while a command waits, and this one can't be answered in TaskHub
 	if isDialog(p.tool) && p.agent != "" {
 		p.State, p.waiter = promptInSession, process{}
 	}
@@ -536,7 +536,7 @@ func (s *store) takeDecision(ctx context.Context, id int64) (json.RawMessage, er
 	return taken, nil
 }
 
-// awaitDecision waits until the prompt is answered in the list or settled in another way, which gives nil.
+// awaitDecision waits until the prompt is answered in TaskHub or settled in another way, which gives nil.
 // It only reads while it waits, so any number of prompts can wait without holding up the store.
 func (s *store) awaitDecision(ctx context.Context, id int64) (json.RawMessage, error) {
 	parent, always := os.Getppid(), context.WithoutCancel(ctx)

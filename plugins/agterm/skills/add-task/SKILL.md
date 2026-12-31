@@ -1,6 +1,6 @@
 ---
 name: add-task
-description: Put a task on the user's own task list (taskhub) without starting it. Use when the user says "put this on my list", "add this to my task list", "add a task for this", "make a task out of this", or "note this for later on my list". Not for Claude's own to-do list, not for the repo's docs/backlog/ (that is planning:backlog), and not for starting work in a new session (that is spawn-session).
+description: Add a task to TaskHub, the user's own task list, without starting it. Use when the user says "add this to TaskHub", "put this on my list", "add this to my task list", "add a task for this", "make a task out of this", or "note this for later on my list". Not for Claude's own to-do list, not for the repo's docs/backlog/ (that is planning:backlog), and not for starting work in a new session (that is spawn-session).
 # no allowed-tools: with it, Claude Code asks before it loads the skill in manual mode
 ---
 
@@ -27,7 +27,7 @@ TASK
 - If a line of the text is just `TASK`, use another word for both markers.
 
 Then tell the user the number and the project that the command printed. The task
-is not started: the user does that from the list.
+is not started: the user does that in TaskHub.
 
 If the command fails, pass its message on. `command not found` or `no command
 "add"` means that `taskhub` is missing or too old. Show the user this line, and

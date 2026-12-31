@@ -52,7 +52,7 @@ func TestSetupAddsItsLinesOnce(t *testing.T) {
 		t.Errorf("got %q", out)
 	}
 	equal(t, "hooks.conf", b.read(b.hooks), b.wantHooks)
-	keymap := ownKeymap + "\n" + commandComment + "\ncommand \"Tasks\" cmd+shift+k --error-hud \"" + b.binary + "\" open\n"
+	keymap := ownKeymap + "\n" + commandComment + "\ncommand \"TaskHub\" cmd+shift+k --error-hud \"" + b.binary + "\" open\n"
 	equal(t, "keymap.conf", b.read(b.keymap), keymap)
 	info, err := os.Stat(b.data)
 	b.ok(err)
@@ -61,7 +61,7 @@ func TestSetupAddsItsLinesOnce(t *testing.T) {
 	equal(t, "rows", b.rows(), rows{"w1": {"s1", "row-1", "s2"}})
 	equal(t, "reloads", b.calls("reload"), []string{"hooks reload", "keymap reload"})
 
-	equal(t, "the second run", b.setup(), "opened the task list\n")
+	equal(t, "the second run", b.setup(), "opened TaskHub\n")
 	equal(t, "conf files", []string{b.read(b.hooks), b.read(b.keymap)}, []string{b.wantHooks, keymap})
 	equal(t, "reloads", len(b.calls("reload")), 0)
 }
@@ -70,15 +70,19 @@ func TestSetupReplacesOlderLines(t *testing.T) {
 	b := newSetup(t)
 	for _, call := range []string{`python3 "/old/4.2.0/scripts/tasks.py"`, "python3 ~/x/scripts/tasks.py",
 		`"/old path/taskhub"`, "~/old/taskhub"} {
-		b.write(b.hooks, ownHooks+hookComment+"\non app.launched "+call+" launched\n")
+		b.write(b.hooks, ownHooks+"# Reconnect the task list after agterm starts.\non app.launched "+call+" launched\n")
 		// a shortcut that the user changed or removed stays that way
-		for _, prefix := range []string{`command "Tasks" ctrl+a>t `, `command "Tasks" --error-hud `, `command "Tasks" `} {
-			b.write(b.keymap, prefix+call+" open\nmap cmd+d toggle_split\n")
+		for _, keys := range []string{"ctrl+a>t ", "--error-hud ", ""} {
+			want := commandComment + "\ncommand \"TaskHub\" " + keys + `"` + b.binary + "\" open\nmap cmd+d toggle_split\n"
+			b.write(b.keymap, "# Show the task list, or go back from it.\ncommand \"Tasks\" "+keys+call+" open\nmap cmd+d toggle_split\n")
 			b.setup()
-			equal(t, "keymap.conf", b.read(b.keymap), prefix+`"`+b.binary+"\" open\nmap cmd+d toggle_split\n")
+			equal(t, "keymap.conf with the older name", b.read(b.keymap), want)
+			b.write(b.keymap, commandComment+"\ncommand \"TaskHub\" "+keys+call+" open\nmap cmd+d toggle_split\n")
+			b.setup()
+			equal(t, "keymap.conf", b.read(b.keymap), want)
 		}
 		equal(t, "hooks.conf", b.read(b.hooks), b.wantHooks)
-		equal(t, "the second run", b.setup(), "opened the task list\n")
+		equal(t, "the second run", b.setup(), "opened TaskHub\n")
 	}
 }
 
@@ -95,7 +99,7 @@ func TestSetupLeavesOutATakenShortcut(t *testing.T) {
 	if out := b.setup(); !strings.Contains(out, "without a shortcut, because cmd+shift+k is taken") {
 		t.Errorf("got %q", out)
 	}
-	if line := "\ncommand \"Tasks\" --error-hud \"" + b.binary + "\" open\n"; !strings.Contains(b.read(b.keymap), line) {
+	if line := "\ncommand \"TaskHub\" --error-hud \"" + b.binary + "\" open\n"; !strings.Contains(b.read(b.keymap), line) {
 		t.Errorf("got %s", b.read(b.keymap))
 	}
 }
@@ -110,12 +114,24 @@ func TestAnOldKeymapErrorDoesNotBlockTheCommand(t *testing.T) {
 
 func TestAnotherCommandWithTheNameIsLeftAlone(t *testing.T) {
 	b := newSetup(t)
-	const mine = "command \"Tasks\" cmd+9 ./mine.sh\n"
+	const mine = "command \"TaskHub\" cmd+9 ./mine.sh\n"
 	b.write(b.keymap, mine)
 	if out := b.setup(); !strings.Contains(out, "already has another command") {
 		t.Errorf("got %q", out)
 	}
 	equal(t, "keymap.conf", b.read(b.keymap), mine)
+}
+
+func TestSetupLeavesTheUsersOwnTasksCommandAlone(t *testing.T) {
+	b := newSetup(t)
+	const mine = "command \"Tasks\" cmd+9 ./mine.sh\n"
+	b.write(b.keymap, mine)
+	if out := b.setup(); !strings.Contains(out, "added the TaskHub command") {
+		t.Errorf("got %q", out)
+	}
+	if got := b.read(b.keymap); !strings.HasPrefix(got, mine) {
+		t.Errorf("got %s", got)
+	}
 }
 
 func TestSetupKeepsALinkedConfAndItsMode(t *testing.T) {
@@ -131,7 +147,7 @@ func TestSetupKeepsALinkedConfAndItsMode(t *testing.T) {
 	b.ok(err)
 	target, err := os.Stat(shared)
 	b.ok(err)
-	if link.Mode()&os.ModeSymlink == 0 || target.Mode().Perm() != mode || !strings.Contains(b.read(shared), "Tasks") {
+	if link.Mode()&os.ModeSymlink == 0 || target.Mode().Perm() != mode || !strings.Contains(b.read(shared), "TaskHub") {
 		t.Errorf("link %v, target %v", link.Mode(), target.Mode())
 	}
 }

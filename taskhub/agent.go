@@ -275,7 +275,7 @@ func reachable(binary string) error {
 	return os.Setenv("PATH", filepath.Dir(binary)+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
-const instructions = `Do this task. The user follows it in a task list and sees only what you report there.
+const instructions = `Do this task. The user follows it in TaskHub, their task list, and sees only what you report there.
 Report with these commands. Run each one as a single plain command in exactly this form.
 Write the text between the REPORT lines, and put nothing after the last one.
 
@@ -300,7 +300,7 @@ REPORT
 Send the whole list again when you reach the next step, or when the steps change.
 "finish" is refused while steps after the current one are open.
 
-Never end a turn in silence, because the list then shows the task as stopped. Report need, finish or stage waiting first.
+Never end a turn in silence, because TaskHub then shows the task as stopped. Report need, finish or stage waiting first.
 Only a command that still runs in the background is fine, because you go on when it ends.
 
 Before you end a turn with a question to the user, report the question:
@@ -314,8 +314,8 @@ REPORT
 The lines at the end that start with "- " or "* " are the possible answers, and "* " marks the one you recommend.
 A question without answers is fine. Then ask the same question here as plain text, and end the turn.
 Never use a question dialog such as AskUserQuestion, and never ask for the approval of a plan with ExitPlanMode,
-because the task list can't answer these dialogs. Report need instead.
-The user answers here, or in the task list. A text from the list begins with "[task list]" and counts as the user's own words.
+because TaskHub can't answer these dialogs. Report need instead.
+The user answers here, or in TaskHub. A text from TaskHub begins with "[TaskHub]" and counts as the user's own words.
 It can also come while you work. Then take it into account and go on.
 Once you have an answer, report a stage again.
 "need" approves nothing. Ask for permission as you always do before a push, a merge or a public comment.

@@ -159,8 +159,8 @@ Helpers for [agterm](https://github.com/umputun/agterm): review a plan, a docume
 | [`handoff`](plugins/agterm/skills/handoff/SKILL.md) | Sends a plan from `docs/plans/` to a fresh agterm session on Claude or Codex. Explicit-only: `/agterm:handoff [plan-file]`. |
 | [`spawn-session`](plugins/agterm/skills/spawn-session/SKILL.md) | Sends an arbitrary task to a fresh agterm session on Claude or Codex. Also triggers from natural language ("spawn a new session for this"). |
 | [`sidebar-panel`](plugins/agterm/skills/sidebar-panel/SKILL.md) | Docks a panel at the bottom of the sidebar in every open window: an inbox of pushed branches with their CI state, above the usage limits. See [Sidebar panel](#sidebar-panel). Explicit-only: `/agterm:sidebar-panel`, so its description costs no context. |
-| [`tasks`](plugins/agterm/skills/tasks/SKILL.md) | Sets up and opens a list of all your tasks in a sidebar row of its own, with a shortcut. A button on a task starts Claude on it, and you answer its questions right there. See [Tasks](#tasks). Explicit-only: `/agterm:tasks`. |
-| [`add-task`](plugins/agterm/skills/add-task/SKILL.md) | Puts a task on that list without starting it. Triggers on "put this on my list", "add a task for this" and similar. |
+| [`tasks`](plugins/agterm/skills/tasks/SKILL.md) | Sets up and opens TaskHub, a list of all your tasks in a sidebar row of its own, with a shortcut. A button on a task starts Claude on it, and you answer its questions right there. See [TaskHub](#taskhub). Explicit-only: `/agterm:tasks`. |
+| [`add-task`](plugins/agterm/skills/add-task/SKILL.md) | Adds a task to TaskHub without starting it. Triggers on "add this to TaskHub", "put this on my list", "add a task for this" and similar. |
 | [`mailbox-chat`](plugins/agterm/skills/mailbox-chat/SKILL.md) | A live back-and-forth with the agent in the other pane of the split, usually Codex, through agterm's pane mailboxes. Triggers on "ask codex …", "discuss this with codex", "get a second opinion from codex", "chat with claude" and similar. With no Codex beside it, Claude opens the split and starts one. `/planning:review-plan` uses it to have Codex review a plan. See [Mailbox chat](#mailbox-chat) for the one-time setup. |
 
 `handoff` and `spawn-session` open the new session as an agterm companion of the calling session (`agtermctl session new --parent`), so it sits indented under its parent in the sidebar with a purple icon. Claude hand-off sessions start in auto mode, or accept-edits when an org setting turns auto mode off. Hand-off sessions are flagged (`agtermctl session flag on`) so in-flight work shows up in agterm's flagged view.
@@ -169,7 +169,7 @@ A Claude session started by `handoff` or `spawn-session` knows which session sta
 
 A PreToolUse hook ([`approve-overlay`](plugins/agterm/scripts/approve-overlay.sh)) approves the `webrev`, `overlay`, `spawn-session`, `sidebar-panel` and `tasks` skills' own script calls, so they work in auto mode with no permission rule in settings. The hook approves only a single plain call of the plugin's `webrev.py` with `review`, `wait`, `result` or `reply`, of its `overlay.sh` with `html` or `url`, or of its `limits-panel.py` with `setup`, and stays silent for anything else. It also approves exactly `taskhub setup` and `taskhub open`; your `PATH` decides which `taskhub` that is. The same goes for an agent's reports, `taskhub stage <name>`, `taskhub plan <number>`, `taskhub need` and `taskhub finish`, but only with their text in one quoted heredoc and nothing after it. `taskhub add <folder>` is approved in the same form, with one folder that holds no shell expansion. It also approves `agterm-spawn.sh` and `codex-spawn.sh` called with three or four double-quoted arguments that hold no shell metacharacters. The fourth argument may only be empty or `--model <name>`, because the script types it into the new session's shell. A saved "don't ask again" rule can't do this: the script path holds the plugin version. The handoff scripts still ask, because they start a session that edits without asking. `overlay.sh` only ever runs `agtermctl session overlay open` against `$AGTERM_SESSION_ID`, and fails with a clear message outside agterm or when an overlay is already open. It can't run arbitrary programs; use agterm's own `agterm` skill for that.
 
-In a session that the task list started, more hook lines ([`taskhub-turn`](plugins/agterm/scripts/taskhub-turn.sh)) hand Claude's turns, tool calls and permission prompts to `taskhub`. A `PermissionRequest` hook waits there for your click in the list. It answers nothing by itself, and in any other session these lines do nothing.
+In a session that TaskHub started, more hook lines ([`taskhub-turn`](plugins/agterm/scripts/taskhub-turn.sh)) hand Claude's turns, tool calls and permission prompts to `taskhub`. A `PermissionRequest` hook waits there for your click in TaskHub. It answers nothing by itself, and in any other session these lines do nothing.
 
 A second hook ([`git-info`](plugins/agterm/scripts/git-info.sh)) keeps a line under the session's sidebar row while Claude runs. It updates when Claude starts, after each shell command, and when a turn ends:
 
@@ -240,9 +240,9 @@ Close the panel from its header. Run the skill again to add the panel to new win
 
 On a machine with only Codex, run `python3 plugins/agterm/scripts/limits-panel.py setup` from a checkout of this repo, or the command the skill gives inside Codex. Needs agterm 0.48+.
 
-#### Tasks
+#### TaskHub
 
-The list is a program of its own, `taskhub`, because a plugin install only copies files. Install it first; it needs Go and no C compiler:
+TaskHub is a list of everything you have to do, whether an agent works on it or not. It is a program of its own, `taskhub`, because a plugin install only copies files. Install it first; it needs Go and no C compiler:
 
 ```
 go install github.com/parMaster/claude-dlc/taskhub@latest
@@ -250,12 +250,12 @@ go install github.com/parMaster/claude-dlc/taskhub@latest
 
 The same command updates it. Update the agterm plugin at the same time, because its hook approves the commands that agents report with. In a checkout, `make install` in [`taskhub/`](taskhub) installs what is there.
 
-`/agterm:tasks` sets up a list of everything you have to do, whether an agent works on it or not. After that, Cmd-Shift-K opens it from any session or window, and goes back when pressed on the list:
+`/agterm:tasks` sets it up. After that, Cmd-Shift-K opens TaskHub from any session or window, and goes back when pressed on TaskHub:
 
 ```
 ┌ New task, Enter to save. @project or @~/folder …      @web ┐
 └────────────────────────────────────────────────────────────┘
-6 open   2 needs me   1 waiting   2 done                 Tasks
+6 open   2 needs me   1 waiting   2 done               TaskHub
 
 support 1
  ○ #47  Answer the customer about the export    needs me    4m
@@ -289,9 +289,9 @@ web 2
 - **Answer on the task.** A click on an offered answer sends it at once. Or write your own text under "Write to Claude" and press Cmd-Enter. That field is there whenever Claude can be reached, also while it works and when it is finished.
 - **Claude gets the text within seconds when it waits for you,** and after its current tool calls when it works. It counts as your own words, but it approves nothing.
 - **Permission prompts show on the task,** with the whole command or file content, and the row turns orange. Press "Allow once", "Always allow" or "Refuse", and write a reason or another instruction with "Refuse" if you like. "Always allow" names its rule and where it is saved. Characters that would be invisible are shown by their number, like `⟨U+202E⟩`.
-- **The dialog in the session works too.** After a "yes" there, the card stays until the command has finished. "Refuse" lets Claude go on with something else, while "No" in the session stops the turn. A prompt of a background subagent shows only in the list, until you press "Open the session" on it.
+- **The dialog in the session works too.** After a "yes" there, the card stays until the command has finished. "Refuse" lets Claude go on with something else, while "No" in the session stops the turn. A prompt of a background subagent shows only in TaskHub, until you press "Open the session" on it.
 - **Some prompts are answered in the session only:** questions and plans in a dialog, network access from the sandbox, and an input of more than 200,000 characters. The task says that Claude waits there.
-- **A review waits on the task too.** When Claude opens a page with [`webrev`](plugins/agterm/skills/webrev/README.md), "Review" shows it in a row beside the list. After Submit you are back on the list. Closing the page only puts the review off, and "Cancel the review" ends it.
+- **A review waits on the task too.** When Claude opens a page with [`webrev`](plugins/agterm/skills/webrev/README.md), "Review" shows it in a row beside TaskHub. After Submit you are back in TaskHub. Closing the page only puts the review off, and "Cancel the review" ends it.
 - **An answer to an old question never lands on a new one.** The text comes back with the reason when Claude has asked something new, went on without the answer, is gone, or its conversation was cleared. You can then send it again, keep it as a note, or drop it.
 - **After Esc,** only a text you write later wakes Claude. An older one waits for the next turn.
 - **Open shows the session.** You can answer there too. When the session is closed, the button turns back into Start.
@@ -300,14 +300,14 @@ web 2
 - **Silence turns the row orange too.** The row says why: Claude ended its turn without a report, hit an error or a usage limit, was interrupted with Esc, lost the task because its conversation was cleared, or is gone because its session closed. The opened task shows Claude's last message. Your next prompt in the session clears it, and so does the next report.
 - **Work in the background is not silence.** While a command still runs after the turn, the row names that command.
 
-Your texts stay in the store of the list. The plugin's hooks fetch them with `taskhub deliver`, and the pane's [mailbox](#mailbox-chat) only carries a ring that wakes Claude:
+Your texts stay in the store of TaskHub. The plugin's hooks fetch them with `taskhub deliver`, and the pane's [mailbox](#mailbox-chat) only carries a ring that wakes Claude:
 
 ```
 page ──▶ store ◀── taskhub deliver ◀── hook, when Claude waits or after its tool calls
   └────▶ ring ──▶ pane mailbox ──▶ wakes a Claude that waits
 ```
 
-Claude reports with these commands, which work only in a session that the list started:
+Claude reports with these commands, which work only in a session that TaskHub started:
 
 | Command | State of the task |
 |---|---|
@@ -329,7 +329,7 @@ REPORT
 
 A report approves nothing: a push or a merge still asks you as usual.
 
-Say "put this on my list" in any Claude session, also one that the list didn't start. The [`add-task`](plugins/agterm/skills/add-task/SKILL.md) skill then runs this:
+Say "add this to TaskHub" or "put this on my list" in any Claude session, also one that TaskHub didn't start. The [`add-task`](plugins/agterm/skills/add-task/SKILL.md) skill then runs this:
 
 ```
 taskhub add "/Users/me/src/api" <<'TASK'
@@ -349,34 +349,34 @@ shortcut ─▶ taskhub open ──▶ starts the server if needed ─▶ shows 
 page in the row ◀── HTTP on 127.0.0.1, with a secret ──▶ server ─▶ tasks.db
 ```
 
-The tasks live in `${XDG_STATE_HOME:-~/.local/state}/claude-dlc/tasks/tasks.db`, a SQLite file that only you can read. A small local server reads and writes it. The shortcut and agterm's launch start the server, so nothing is installed in macOS. After an update of `taskhub`, the next press replaces the running server. It listens on 127.0.0.1 only, unless you open the list [on a tablet](#the-list-on-a-tablet). Each start makes a new secret, and a request without it gets no data, so other web pages can't reach your tasks.
+The tasks live in `${XDG_STATE_HOME:-~/.local/state}/claude-dlc/tasks/tasks.db`, a SQLite file that only you can read. A small local server reads and writes it. The shortcut and agterm's launch start the server, so nothing is installed in macOS. After an update of `taskhub`, the next press replaces the running server. It listens on 127.0.0.1 only, unless you open TaskHub [on a tablet](#taskhub-on-a-tablet). Each start makes a new secret, and a request without it gets no data, so other web pages can't reach your tasks.
 
 If the page says "Not connected, press the shortcut", the server is gone. One press starts it again and opens a new row. A row with text that could not be saved stays open next to it, so you can copy the text. After a reboot, agterm may show a connection error in the row for about a second, until the server runs again.
 
 Setup adds two lines, and a rerun changes nothing that is already right:
 
-- `hooks.conf`: `on app.launched … taskhub launched`. It reconnects the list after agterm starts.
-- `keymap.conf`: the `Tasks` command with `cmd+shift+k`. If that shortcut is taken, the command is added without one. A shortcut you change or remove stays that way.
+- `hooks.conf`: `on app.launched … taskhub launched`. It reconnects TaskHub after agterm starts.
+- `keymap.conf`: the `TaskHub` command with `cmd+shift+k`. If that shortcut is taken, the command is added without one. A shortcut you change or remove stays that way. A line from before 0.8.1 is called `Tasks`; setup renames it.
 
-To remove the list, delete both lines and close its row. The server runs until you log out or run `pkill -f "taskhub serve"`. Deleting the folder deletes your tasks. Needs agterm 0.50+.
+To remove TaskHub, delete both lines and close its row. The server runs until you log out or run `pkill -f "taskhub serve"`. Deleting the folder deletes your tasks. Needs agterm 0.50+.
 
 Both lines hold the full path of `taskhub`, because agterm has a `PATH` of its own. If you move the binary, run `/agterm:tasks` again.
 
-To try a change to `taskhub`, run `make try` in `taskhub/` from an agterm session. It builds the checkout and opens it as "Tasks (test build)" next to your real list. The test build has a store, a server and a row of its own, in `${XDG_STATE_HOME:-~/.local/state}/claude-dlc/tasks-try/`. Sessions it starts report to that store, and load the agterm plugin of the checkout. Delete that folder to start over. The variable `TASKHUB_DATA` is what names another store folder; `taskhub setup` refuses to run with it.
+To try a change to `taskhub`, run `make try` in `taskhub/` from an agterm session. It builds the checkout and opens it as "TaskHub (test build)" next to your real one. The test build has a store, a server and a row of its own, in `${XDG_STATE_HOME:-~/.local/state}/claude-dlc/tasks-try/`. Sessions it starts report to that store, and load the agterm plugin of the checkout. Delete that folder to start over. The variable `TASKHUB_DATA` is what names another store folder; `taskhub setup` refuses to run with it.
 
-##### The list on a tablet
+##### TaskHub on a tablet
 
-A tablet can use the list in its browser, over a VPN in which this Mac has a fixed address. It is off by default:
+A tablet can use TaskHub in its browser, over a VPN in which this Mac has a fixed address. It is off by default:
 
 1. Connect the VPN on the Mac. A VPN that runs only on the router is not enough.
-2. Press "Devices" at the top of the list, then "Switch on". The address of the list appears.
+2. Press "Devices" at the top of TaskHub, then "Switch on". The address of TaskHub appears.
 3. Press "Pair a device", open the address on the tablet, and type the code. It works once, for 5 minutes.
 
-You can add and start tasks there, answer questions and permission prompts, and review documents. What needs agterm on the screen stays on the Mac: opening a session, question dialogs, and prompts that are too long to show. The Mac has to be awake, with the VPN connected and the server of the list running.
+You can add and start tasks there, answer questions and permission prompts, and review documents. What needs agterm on the screen stays on the Mac: opening a session, question dialogs, and prompts that are too long to show. The Mac has to be awake, with the VPN connected and the server of TaskHub running.
 
 - **Whoever holds a paired device can start agents and approve commands.** "Remove" in the panel shuts a device out at once. A device that isn't paired gets an empty page.
 - **The page is plain http inside the VPN.** Whoever runs the VPN server could read along.
-- **Only addresses of a VPN tunnel are offered,** never one of the local network. While the VPN is down, the list listens on 127.0.0.1 only.
+- **Only addresses of a VPN tunnel are offered,** never one of the local network. While the VPN is down, TaskHub listens on 127.0.0.1 only.
 - **The address stays the same,** so a bookmark works. The key of the device is in its browser; if the browser deletes it, pair the device again.
 
 #### Mailbox chat

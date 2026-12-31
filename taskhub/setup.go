@@ -14,8 +14,8 @@ import (
 
 const (
 	shortcut       = "cmd+shift+k"
-	commandComment = "# Show the task list, or go back from it."
-	hookComment    = "# Reconnect the task list after agterm starts."
+	commandComment = "# Show TaskHub, or go back from it."
+	hookComment    = "# Reconnect TaskHub after agterm starts."
 
 	// A new conf file holds nothing private.
 	sharedFile = 0o644
@@ -25,10 +25,14 @@ const (
 )
 
 var (
-	ownHook      = regexp.MustCompile(`^\s*on\s+app\.launched\s+` + ownCall + ` launched\s*$`)
-	ownOpen      = regexp.MustCompile(ownCall + ` open$`)
-	tasksCommand = regexp.MustCompile(`^command\s+"Tasks"(\s|$)`)
-	plainPath    = regexp.MustCompile(`^[\w./@+-]+$`)
+	ownHook    = regexp.MustCompile(`^\s*on\s+app\.launched\s+` + ownCall + ` launched\s*$`)
+	ownOpen    = regexp.MustCompile(ownCall + ` open$`)
+	hubCommand = regexp.MustCompile(`^command\s+"TaskHub"(\s|$)`)
+	// Older versions gave the command this name.
+	oldCommand = regexp.MustCompile(`^command\s+"Tasks"`)
+	// Older versions wrote these comments above their lines.
+	oldComment = regexp.MustCompile(`^# (?:Show the task list, or go back from it|Reconnect the task list after agterm starts)\.$`)
+	plainPath  = regexp.MustCompile(`^[\w./@+-]+$`)
 )
 
 func confPath(name string) string {
@@ -88,7 +92,9 @@ func withLine(text, wanted, comment string, stale func(line string) bool) string
 	if slices.Contains(lines, wanted) && !slices.ContainsFunc(lines, outdated) {
 		return text
 	}
-	lines = slices.DeleteFunc(lines, func(line string) bool { return line == comment || line == wanted || stale(line) })
+	lines = slices.DeleteFunc(lines, func(line string) bool {
+		return line == comment || line == wanted || oldComment.MatchString(line) || stale(line)
+	})
 	head := strings.TrimRight(strings.Join(lines, "\n"), " \t\r\n")
 	if head != "" {
 		head += "\n\n"
@@ -140,24 +146,32 @@ func keymapErrors(ctx context.Context, text string) ([]string, error) {
 	return []string{"keymap check failed"}, nil
 }
 
-// updateCommand points the Tasks commands of keymap lines at this binary.
-// It returns how many there are, and how many of them are this list's own.
+// updateCommand points the TaskHub commands of keymap lines at this binary, and gives an older one its new name.
+// It returns how many there are, and how many of them are TaskHub's own.
 func updateCommand(lines []string, call string) (present, ours int) {
 	for i, line := range lines {
-		if !tasksCommand.MatchString(line) {
+		if oldComment.MatchString(line) {
+			lines[i] = commandComment
+			continue
+		}
+		own := ownOpen.MatchString(line)
+		if own {
+			line = oldCommand.ReplaceAllLiteralString(line, `command "TaskHub"`)
+		}
+		if !hubCommand.MatchString(line) {
 			continue
 		}
 		present++
-		if ownOpen.MatchString(line) {
+		if own {
 			ours++
-			// only the call is replaced, so a shortcut the user changed or removed stays that way
+			// only the name and the call are replaced, so a shortcut the user changed or removed stays that way
 			lines[i] = ownOpen.ReplaceAllLiteralString(line, call)
 		}
 	}
 	return present, ours
 }
 
-// addCommand makes keymap.conf hold the Tasks command; it returns what to tell the user, if anything.
+// addCommand makes keymap.conf hold the TaskHub command; it returns what to tell the user, if anything.
 func addCommand(ctx context.Context, path, binary string) (string, error) {
 	old, err := readConf(path)
 	if err != nil {
@@ -171,7 +185,7 @@ func addCommand(ctx context.Context, path, binary string) (string, error) {
 	case present == 0:
 		return newCommand(ctx, path, old, call)
 	case ours == 0:
-		return path + ` already has another command named "Tasks", so the list got no command`, nil
+		return path + ` already has another command named "TaskHub", so TaskHub got no command`, nil
 	case changed == old:
 		return "", nil
 	}
@@ -179,10 +193,10 @@ func addCommand(ctx context.Context, path, binary string) (string, error) {
 		return "", err
 	}
 	reload(ctx, "keymap")
-	return "updated the Tasks command in " + path, nil
+	return "updated the TaskHub command in " + path, nil
 }
 
-// newCommand adds the Tasks command, without its shortcut if that is taken.
+// newCommand adds the TaskHub command, without its shortcut if that is taken.
 func newCommand(ctx context.Context, path, old, call string) (string, error) {
 	// the user's own lines may have errors already; only new ones count
 	before, err := keymapErrors(ctx, old)
@@ -194,7 +208,7 @@ func newCommand(ctx context.Context, path, old, call string) (string, error) {
 		{shortcut + " ", ", shortcut " + shortcut},
 		{"", " without a shortcut, because " + shortcut + " is taken"},
 	} {
-		changed := withLine(old, `command "Tasks" `+try.keys+"--error-hud "+call, commandComment, func(string) bool { return false })
+		changed := withLine(old, `command "TaskHub" `+try.keys+"--error-hud "+call, commandComment, func(string) bool { return false })
 		found, err = keymapErrors(ctx, changed)
 		if err != nil {
 			return "", err
@@ -207,9 +221,9 @@ func newCommand(ctx context.Context, path, old, call string) (string, error) {
 			return "", err
 		}
 		reload(ctx, "keymap")
-		return "added the Tasks command to " + path + try.said, nil
+		return "added the TaskHub command to " + path + try.said, nil
 	}
-	return fmt.Sprintf("left %s alone, so the list has no command: %s", path, strings.Join(found, "; ")), nil
+	return fmt.Sprintf("left %s alone, so TaskHub has no command: %s", path, strings.Join(found, "; ")), nil
 }
 
 // isTemporary reports whether the binary was built by `go run`, which keeps it only for a while.
@@ -253,6 +267,6 @@ func (h *hub) setup(ctx context.Context) error {
 	if err := h.openList(ctx, os.Getenv("AGTERM_SESSION_ID"), "", false); err != nil {
 		return err
 	}
-	h.say("opened the task list")
+	h.say("opened TaskHub")
 	return nil
 }

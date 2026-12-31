@@ -191,9 +191,9 @@ func TestAnotherStoreHasItsOwnServerAndRow(t *testing.T) {
 	want := rows{"w1": {"s1", "row-2", "row-1", "s2"}}
 	equal(t, "rows", b.rows(), want)
 	if b.info() == first {
-		t.Error("both lists use one server")
+		t.Error("both TaskHubs use one server")
 	}
-	if len(b.calls("Tasks (test build)")) != 1 {
+	if len(b.calls("TaskHub (test build)")) != 1 {
 		t.Error("the row of the test build is not named as one")
 	}
 	info := b.info()
@@ -270,9 +270,9 @@ func TestOpenFindsTheRowInAnotherWindow(t *testing.T) {
 	b := newAgterm(t)
 	b.press()
 	url := b.info().url(pagePath)
-	closed := window("w3", listRow("closed", url, "Tasks", "loaded"))
+	closed := window("w3", listRow("closed", url, "TaskHub", "loaded"))
 	closed.Open = false
-	b.windows(window("w1", plain("s1")), window("w2", plain("s3"), listRow("row", url, "Tasks", "loaded")), closed)
+	b.windows(window("w1", plain("s1")), window("w2", plain("s3"), listRow("row", url, "TaskHub", "loaded")), closed)
 	b.calls("")
 	b.press()
 	equal(t, "calls", b.selects(), []string{"session select --target row --window w2", "window select w2"})
@@ -287,7 +287,7 @@ func TestOpenFindsTheRowInAnotherWindow(t *testing.T) {
 func TestOpenGoesBackToTheLastSessionWhenTheRowWasClicked(t *testing.T) {
 	b := newAgterm(t)
 	b.press()
-	row, first, second, when := listRow("row", b.info().url(pagePath), "Tasks", "loaded"), plain("s1"), plain("s2"), now()
+	row, first, second, when := listRow("row", b.info().url(pagePath), "TaskHub", "loaded"), plain("s1"), plain("s2"), now()
 	first["lastSelectedAt"], second["lastSelectedAt"], row["lastSelectedAt"] = when+50, when+100, when+100
 	b.windows(window("w1", first, second, row))
 	t.Setenv("AGT_SESSION_ID", "row")
@@ -299,7 +299,7 @@ func TestOpenGoesBackToTheLastSessionWhenTheRowWasClicked(t *testing.T) {
 func TestOpenReplacesAStaleRowInItsPlace(t *testing.T) {
 	b := newAgterm(t)
 	b.windows(window("w1", plain("s1"), plain("s2")),
-		window("w2", plain("s3"), listRow("old", stalePage+"#x", "Tasks", "failed"),
+		window("w2", plain("s3"), listRow("old", stalePage+"#x", "TaskHub", "failed"),
 			plain("s4"), listRow("other", "http://127.0.0.1:9/docs", "Docs", "loaded")))
 	b.press()
 	equal(t, "rows", b.rows(), rows{"w1": {"s1", "s2"}, "w2": {"s3", "row-1", "s4", "other"}})
@@ -318,11 +318,13 @@ func TestARowThatLostItsConnectionIsStale(t *testing.T) {
 
 func TestOpenKeepsAStaleRowWithUnsavedTextOrCompanions(t *testing.T) {
 	b := newAgterm(t)
+	// a page from before an update still has the older name in its title
 	b.windows(window("w1", plain("s1"), listRow("unsaved", stalePage, titleUnsaved, "loaded"),
-		listRow("parent", stalePage, "Tasks", "loaded"), map[string]any{"id": "s2", "parent": "parent"},
-		listRow("gone", stalePage, "Tasks", "loaded")))
+		listRow("older", stalePage, "Tasks (unsaved)", "loaded"),
+		listRow("parent", stalePage, "TaskHub", "loaded"), map[string]any{"id": "s2", "parent": "parent"},
+		listRow("gone", stalePage, "TaskHub", "loaded")))
 	b.press()
-	equal(t, "rows", b.rows(), rows{"w1": {"s1", "unsaved", "row-1", "parent", "s2"}})
+	equal(t, "rows", b.rows(), rows{"w1": {"s1", "unsaved", "row-1", "older", "parent", "s2"}})
 }
 
 func TestThePageUsesTheTitlesThatOpenLooksFor(t *testing.T) {
@@ -366,7 +368,7 @@ func TestNothingHappensOutsideAgtermOrWithoutSetup(t *testing.T) {
 func TestLaunchedReplacesTheRestoredRowAndKeepsTheSelection(t *testing.T) {
 	b := newAgterm(t)
 	for _, active := range []bool{true, false} {
-		row, other := listRow("old", stalePage+"#used", "Tasks", "failed"), plain("s1")
+		row, other := listRow("old", stalePage+"#used", "TaskHub", "failed"), plain("s1")
 		row["active"], other["active"] = active, !active
 		b.windows(window("w1", other, row, plain("s2")))
 		b.calls("")

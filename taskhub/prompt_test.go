@@ -216,7 +216,7 @@ func TestEqualPromptsAreSettledOneByOne(t *testing.T) {
 	b.note(used(eventToolDone, "npm view a", ""))
 	equal(t, "after the second end", b.open(), []int64{})
 
-	// the end of a command that was allowed in the list says nothing about an equal one that is asked while it runs
+	// the end of a command that was allowed in TaskHub says nothing about an equal one that is asked while it runs
 	allowed := b.ask(asked("npm view a", ""))
 	b.post(b.info, "/api/prompt", object{"prompt": 3, "as": answerOnce})
 	allowed.said()

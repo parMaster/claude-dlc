@@ -17,15 +17,18 @@ import (
 
 const (
 	// The page sets its title, the only thing it can tell `open`.
-	titleUnsaved = "Tasks (unsaved)"
-	titleOffline = "Tasks (not connected)"
+	titleUnsaved = "TaskHub (unsaved)"
+	titleOffline = "TaskHub (not connected)"
+	// A row that was opened before an update may still show a page that calls itself by an older name.
+	endUnsaved = " (unsaved)"
+	endOffline = " (not connected)"
 
 	originFile     = "origin.json"
 	agtermTimeout  = 15 * time.Second
 	selectionSlack = 2 * time.Second
 )
 
-// rowPage matches the address of this list's page on any port.
+// rowPage matches the address of this TaskHub's page on any port.
 func rowPage() *regexp.Regexp {
 	return regexp.MustCompile(`^http://127\.0\.0\.1:\d+` + listPath() + `(#|$)`)
 }
@@ -138,7 +141,7 @@ func sessions(ctx context.Context) ([]*session, error) {
 	return found, nil
 }
 
-// listRows returns the rows that show this list.
+// listRows returns the rows that show this TaskHub.
 func listRows(everything []*session) []*session {
 	var rows []*session
 	own := rowPage()
@@ -153,7 +156,7 @@ func listRows(everything []*session) []*session {
 // connected reports whether the page of a row talks to that server.
 func (s *session) connected(info serverInfo) bool {
 	shown := s.HTMLOverlays[0]
-	return strings.HasPrefix(shown.Page, info.url("/")) && shown.State != "failed" && shown.Title != titleOffline
+	return strings.HasPrefix(shown.Page, info.url("/")) && shown.State != "failed" && !strings.HasSuffix(shown.Title, endOffline)
 }
 
 // find returns the session with that id, or nil.
@@ -175,11 +178,11 @@ func at(target, window string, args ...string) []string {
 	return args
 }
 
-// newRow opens the list in a new row right after target.
+// newRow opens TaskHub in a new row right after target.
 func newRow(ctx context.Context, info serverInfo, target, window string, follow bool) error {
 	got, ok := askServer(ctx, info, http.MethodPost, "/api/code")
 	if !ok {
-		return userError("The task server does not answer.")
+		return userError("The TaskHub server does not answer.")
 	}
 	// agterm saves this address, so it holds a code that is used up a moment later, never the secret
 	args := at(target, window, "session", "overlay", "open", "--url", info.url(listPath())+"#"+got.Code,
@@ -194,9 +197,9 @@ func newRow(ctx context.Context, info serverInfo, target, window string, follow 
 	if row.ID == "" {
 		return userError("agterm did not say which row it opened.")
 	}
-	name := "Tasks"
+	name := "TaskHub"
 	if os.Getenv(dataVariable) != "" {
-		name = "Tasks (test build)"
+		name = "TaskHub (test build)"
 	}
 	_, err := agterm(ctx, at(row.ID, window, "session", "rename", name)...)
 	return err
@@ -206,7 +209,7 @@ func closeStale(ctx context.Context, rows, everything []*session) error {
 	for _, row := range rows {
 		// closing a row closes its companions too
 		hasCompanions := slices.ContainsFunc(everything, func(s *session) bool { return s.Parent == row.ID })
-		if row.HTMLOverlays[0].Title == titleUnsaved || hasCompanions {
+		if strings.HasSuffix(row.HTMLOverlays[0].Title, endUnsaved) || hasCompanions {
 			continue
 		}
 		if _, err := agterm(ctx, at(row.ID, row.window, "session", "close")...); err != nil {
@@ -225,7 +228,7 @@ func show(ctx context.Context, s *session) error {
 	return err
 }
 
-// origin is the session the list was opened from.
+// origin is the session TaskHub was opened from.
 type origin struct {
 	Session string  `json:"session"`
 	At      float64 `json:"at"`
@@ -249,7 +252,7 @@ func wayBack(row *session, everything []*session) *session {
 	return last
 }
 
-// openList shows the list. The caller is the session it is opened from; from the list itself, goBack leaves it.
+// openList shows TaskHub. The caller is the session it is opened from; from TaskHub itself, goBack leaves it.
 func (h *hub) openList(ctx context.Context, caller, window string, goBack bool) error {
 	return locked(func() error {
 		info, err := h.ensureServer(ctx)
@@ -296,7 +299,7 @@ func (h *hub) openList(ctx context.Context, caller, window string, goBack bool) 
 	})
 }
 
-// showNew opens the list in a new row, selects it and raises its window.
+// showNew opens TaskHub in a new row, selects it and raises its window.
 func showNew(ctx context.Context, info serverInfo, target, window string) error {
 	if err := newRow(ctx, info, target, window, true); err != nil {
 		return err
@@ -319,7 +322,7 @@ func inAgterm() bool {
 
 func needAgterm() error {
 	if !inAgterm() {
-		return userError("The task list opens only inside agterm.")
+		return userError("TaskHub opens only inside agterm.")
 	}
 	return nil
 }
@@ -329,7 +332,7 @@ func (h *hub) open(ctx context.Context) error {
 		return err
 	}
 	if !isDir(dataDir()) {
-		return userError("The task list is not set up. Run /agterm:tasks first.")
+		return userError("TaskHub is not set up. Run /agterm:tasks first.")
 	}
 	if os.Getenv("AGT_SOCKET") != "" {
 		return h.openList(ctx, os.Getenv("AGT_SESSION_ID"), os.Getenv("AGT_WINDOW_ID"), true)

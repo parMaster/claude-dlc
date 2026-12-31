@@ -1,7 +1,7 @@
-# WBS: Task hub for agterm
+# WBS: TaskHub for agterm
 
 - **Scope source:** ad hoc, no ticket system. The idea comes from Umputun's description of his own agterm-hub, whose code is not published.
-- **Definition of Done (epic-level):** With auto mode unavailable, I can run a full day from the hub: every task shows whether it's left, done or needs me, and I open a session only when I want to.
+- **Definition of Done (epic-level):** With auto mode unavailable, I can run a full day from TaskHub: every task shows whether it's left, done or needs me, and I open a session only when I want to.
 
 ---
 
@@ -9,15 +9,15 @@
 
 Work arrives from many sides at once: two planned queues, bug reports, customer questions, "quick" requests, and security alerts that touch a dozen repos. After a few interruptions it's hard to say what's left, what's done and what needs attention.
 
-A terminal shows sessions. The hub shows **tasks**. A task has a number, a title, a project, a state, steps, a conversation and a result. Which session does the work is a detail, and some tasks have no session at all.
+A terminal shows sessions. TaskHub shows **tasks**. A task has a number, a title, a project, a state, steps, a conversation and a result. Which session does the work is a detail, and some tasks have no session at all.
 
 ## The full picture
 
 ```
-you ──▶ hub page (agterm overlay)
+you ──▶ TaskHub page (agterm overlay)
           │  HTTP on 127.0.0.1
           ▼
-        hub server ◀──▶ task store (SQLite) ◀── report commands ── agent sessions
+    TaskHub server ◀──▶ task store (SQLite) ◀── report commands ── agent sessions
           │                                                            ▲
           ├── opens and closes sessions ───────────────────────────────┤
           └── ring, no text ───▶ pane mailbox ──▶ hook wakes the agent ┘
@@ -34,15 +34,15 @@ later: router (a small Claude session) decides where your text goes
 | Ticket | Title |
 |--------|-------|
 | T1 | Task store and local server |
-| T2 | Task list page in an agterm overlay |
+| T2 | TaskHub page in an agterm overlay |
 | T3 | Quick capture, with or without an agent; notes, done, reopen |
 | T4 | Start an agent session from a task |
 | T5 | Report commands: `stage`, `need`, `finish` |
 | T6 | Notice an agent that stopped, or whose session closed, without a report |
-| T7 | Deliver a reply from the hub to the right agent |
+| T7 | Deliver a reply from TaskHub to the right agent |
 | T8 | Refuse a stale answer; never lose the user's text |
-| T9 | Show and answer Claude Code permission prompts in the hub |
-| T10 | Show waiting `webrev` reviews in the hub |
+| T9 | Show and answer Claude Code permission prompts in TaskHub |
+| T10 | Show waiting `webrev` reviews in TaskHub |
 | T11 | One request across many repos, as a parent with one task per repo |
 | T12 | Show the CI state from the sidebar inbox on the task |
 | T13 | Close the session of a finished task |
@@ -55,11 +55,11 @@ later: router (a small Claude session) decides where your text goes
 | T20 | Tell parallel tasks about each other |
 | T21 | Codex as a task's agent: start, report, notice a stop |
 | T22 | Deliver a reply to Codex, with the stale check |
-| T23 | Move the task list from Python to one Go binary |
+| T23 | Move TaskHub from Python to one Go binary |
 | T24 | Report command `plan`: the steps of a task, and which one it is at |
 | T25 | Take the project from the folder |
-| T26 | Command `add`: a Claude session puts a task on the list |
-| T27 | Open the list on a tablet over the user's VPN |
+| T26 | Command `add`: a Claude session adds a task to TaskHub |
+| T27 | Open TaskHub on a tablet over the user's VPN |
 
 ## Chunking Decision
 
@@ -68,7 +68,7 @@ Tickets share an iteration when building one alone would mean a stub that the ne
 - **T1–T3:** a store without a page shows nothing. A static page can't save a new task, so it would be replaced as soon as capture arrives.
 - **T23:** stands alone, and comes before T4. Every later iteration adds to the server and the store, so each one built in Python first would be written twice.
 - **T4–T5:** report commands have no caller until a session is started with instructions to use them.
-- **T6 and T24:** split off so that real work can run through the hub as early as possible. Until T6, the age of the last report is the only hint that an agent went silent.
+- **T6 and T24:** split off so that real work can run through TaskHub as early as possible. Until T6, the age of the last report is the only hint that an agent went silent.
 - **T26:** stands alone, and comes after T25, because the folder is how a session names the project.
 - **T7–T8:** delivery without the stale check would need its message format changed right after.
 - **T21–T22:** a Codex task that can ask but can't hear the answer still sends the user to its session.
@@ -81,22 +81,22 @@ Tickets share an iteration when building one alone would mean a stub that the ne
 Order: the earlier an iteration, the more it helps with losing track. Prompts and reviews (iteration 5) come before the router, because without auto mode the prompts are the most common interruption.
 
 ```
-1 list ──▶ 1b Go port ──▶ 2a agents report ──▶ 2b steps and silence ──▶ 2c project from folder ──▶ 2d add ──▶ 3 answer ──▶ 5 prompts and reviews
+1 page ──▶ 1b Go port ──▶ 2a agents report ──▶ 2b steps and silence ──▶ 2c project from folder ──▶ 2d add ──▶ 3 answer ──▶ 5 prompts and reviews
                                                        │                                                         ├──▶ 4 Codex
                                                        │                                                         ├──▶ 7 tasks outlive sessions
                                                        │                                                         ├──▶ 8 router
                                                        └──▶ 6 many repos                                         └──▶ 9 autopilot and extras
 ```
 
-**Real use starts after 2a.** From then on, the rest of this epic is built through the hub itself. If every session still gets opened anyway, find out why before starting 3. The epic's Definition of Done needs 1, 1b, 2a, 2b, 3 and 5, and also 4 if Codex runs tasks of its own. 6–9 are worth building only if daily use asks for them.
+**Real use starts after 2a.** From then on, the rest of this epic is built through TaskHub itself. If every session still gets opened anyway, find out why before starting 3. The epic's Definition of Done needs 1, 1b, 2a, 2b, 3 and 5, and also 4 if Codex runs tasks of its own. 6–9 are worth building only if daily use asks for them.
 
 ## Rules for every iteration
 
 **Permissions**
 
 - **Everything works with auto mode unavailable.** Test in manual mode with an allowlist. Auto mode may save prompts, but nothing may depend on it.
-- **The hub's own commands never prompt.** The plugin's PreToolUse hook approves them, as it does for `webrev.py` and `mailbox-chat.py`. The binary's path doesn't change with the plugin version, so a saved allow rule works too.
-- **The hub never answers a permission prompt by itself.** Only the user's click does. This also holds for autopilot.
+- **TaskHub's own commands never prompt.** The plugin's PreToolUse hook approves them, as it does for `webrev.py` and `mailbox-chat.py`. The binary's path doesn't change with the plugin version, so a saved allow rule works too.
+- **TaskHub never answers a permission prompt by itself.** Only the user's click does. This also holds for autopilot.
 
 **Safety**
 
@@ -108,12 +108,12 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 
 - The user's text is never lost, and silence never counts as success.
 - The store is the only shared state, so any part can restart in the middle of work.
-- The hub stays silent outside agterm, in Codex, and in a headless `claude -p`, unless an iteration says otherwise.
+- TaskHub stays silent outside agterm, in Codex, and in a headless `claude -p`, unless an iteration says otherwise.
 
 **Code**
 
-- **The hub is one Go binary.** It holds the server, the store, the embedded page and the report commands. No new hub code in Python.
-- **It lives in this repo for now,** in a folder of its own with its own `go.mod`. It moves to its own repo once the hub has proved itself, so nothing outside that folder may import from it, and it reads no plugin files at run time.
+- **TaskHub is one Go binary.** It holds the server, the store, the embedded page and the report commands. No new TaskHub code in Python.
+- **It lives in this repo for now,** in a folder of its own with its own `go.mod`. It moves to its own repo once TaskHub has proved itself, so nothing outside that folder may import from it, and it reads no plugin files at run time.
 - **The plugin stays thin:** skills, and the hooks that approve commands and wake agents.
 - **The other Python scripts stay as they are.** `webrev.py`, `inbox.py` and `mailbox-chat.py` work, so there is no rewrite for its own sake.
 - **SQLite through a pure Go driver,** so the build needs no cgo.
@@ -135,15 +135,15 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 
 ## Iterations
 
-### Iteration 1: Task list
+### Iteration 1: TaskHub page
 - **Tickets:** T1, T2, T3
 - **Status:** done
 - **Grouping rationale:** A store without a page shows nothing, and a static page can't save a new task, so the server, the store and the page come together.
-- **What you get:** One shortcut opens the list. A new task takes one line of text and a few seconds. Tasks are grouped by project and show left, needs me, waiting for someone, or done. A task without an agent, such as "answer the customer about the export", is a normal task.
+- **What you get:** One shortcut opens TaskHub. A new task takes one line of text and a few seconds. Tasks are grouped by project and show left, needs me, waiting for someone, or done. A task without an agent, such as "answer the customer about the export", is a normal task.
 - **Done when:** a day's interruptions can be captured and closed from the page alone, and they survive a restart of the server and of agterm.
 - **Watch for:**
-  - "Inbox" already names the list of pushed branches in the sidebar panel, so the hub needs another word.
-  - agterm refuses a second overlay on the same session, so the hub needs a session of its own.
+  - "Inbox" already names the list of pushed branches in the sidebar panel, so this product needs another name.
+  - agterm refuses a second overlay on the same session, so TaskHub needs a session of its own.
   - Decide who starts the server and restarts it after a crash or a plugin update.
 - **INVEST notes:** the largest of the early iterations. If the plan grows too big, move grouping and filters out, not capture.
 
@@ -151,7 +151,7 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 - **Tickets:** T23
 - **Status:** done
 - **Grouping rationale:** Ungrouped, stands alone. It comes before agents report, because every later iteration adds to the server and the store.
-- **What you get:** The same list, with the same shortcut and the same tasks, from one Go binary.
+- **What you get:** The same TaskHub, with the same shortcut and the same tasks, from one Go binary.
 - **Done when:** the binary has replaced `tasks.py`, tasks saved by the prototype are still there, and `tasks.py` with its tests is deleted.
 - **Carry over:** the page, the HTTP routes, the schema and its version, the one-time code and secret, the checks of `Host` and `Origin`, and every case in `tests/test_tasks.py`. The traps in `docs/plans/completed/2026-12-30-agterm-tasks.md` still apply.
 - **Watch for:**
@@ -166,19 +166,19 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 ### Iteration 2a: Agents report
 - **Tickets:** T4, T5
 - **Status:** done
-- **Grouping rationale:** Report commands have no caller until a session starts with instructions to use them. Kept as small as possible, because the rest of the epic is built through the hub once this works.
+- **Grouping rationale:** Report commands have no caller until a session starts with instructions to use them. Kept as small as possible, because the rest of the epic is built through TaskHub once this works.
 - **What you get:** A button starts Claude on a task, in the task's project. Its row shows what the agent last said it is doing, and how long ago. The row turns orange when the agent asks something. One click opens the session, and the answer is given there.
 - **Commands,** each with its text in a quoted heredoc:
   - `stage <name>` with a sentence: analyzing, planning, implementing, reviewing, finalizing, or waiting for something outside
   - `need` with a question, then an answer per line: `- ` for each, and `* ` for the recommended one
   - `finish` with the result: the task is done, and the result stays on it
-- **Done when:** in manual mode, a real task from this epic goes from start to finish with no prompt caused by the hub.
+- **Done when:** in manual mode, a real task from this epic goes from start to finish with no prompt caused by TaskHub.
 - **Watch for:**
   - A project is only a name today. Starting an agent needs its folder, so decide where that comes from.
-  - The hub will be changed while it runs real work. A test build needs its own store and server, or it could upgrade the real store and lock out the installed version.
+  - TaskHub will be changed while it runs real work. A test build needs its own store and server, or it could upgrade the real store and lock out the installed version.
   - The agent never passes a task number. The command finds the task from `AGTERM_SESSION_ID`, `AGTERM_PANE_ID` and the conversation, so a copied placeholder can't hit the wrong task.
   - `approve-overlay.sh` approves exact shapes only. Report text contains quotes and punctuation, so decide on the input form first; `mailbox-chat.py say` uses a quoted heredoc.
-  - Closing a row in agterm also closes its companions. Agent sessions must not sit under the list's own row, because `open` replaces that row.
+  - Closing a row in agterm also closes its companions. Agent sessions must not sit under TaskHub's own row, because `open` replaces that row.
   - `agterm-session-new.sh` pins the new session under the caller's session. The server has no session, so it must name the project's session or open one.
   - Nothing in the store or the commands may assume Claude. Each task records which agent runs it. Only Claude is supported in this iteration.
   - `need` approves nothing. A push, a merge or a public comment still goes through the normal permission flow.
@@ -192,13 +192,13 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 - **Command:** `plan <current>`, with one step per line in a quoted heredoc: steps the user can see done, not the agent's own checklist. From now on, `finish` refuses while steps are open.
 - **Done when:** killing the session of a running task turns its row into "needs me", and so does an agent that ends its turn without a report.
 - **Watch for:** a turn can end while something still runs in the background, such as tests. That is not silence yet.
-- **INVEST notes:** needs iteration 2a. The first one to be built through the hub.
+- **INVEST notes:** needs iteration 2a. The first one to be built through TaskHub.
 
 ### Iteration 2c: Project from the folder
 - **Tickets:** T25
 - **Status:** done
 - **Grouping rationale:** Ungrouped, stands alone. It comes right after 2b, because the first real task already landed in the wrong project.
-- **What you get:** Give a task a folder, and the hub finds the project from it. The task's group in the list and its agterm workspace then match the folder.
+- **What you get:** Give a task a folder, and TaskHub finds the project from it. The task's group in TaskHub and its agterm workspace then match the folder.
 - **Done when:** a new task that gets only the folder of a repo shows up under that repo's project, and its session opens in that project's workspace.
 - **Watch for:**
   - Today the link goes one way, from a project's name to its folder. A task added without a project falls into "general", and the folder typed on it becomes the folder of "general".
@@ -210,20 +210,20 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 - **Tickets:** T26
 - **Status:** done
 - **Grouping rationale:** Ungrouped, stands alone. It needs the project from the folder (2c), and nothing in iteration 3.
-- **What you get:** A Claude session can put a task on the list with `taskhub add`: a folder, and a heredoc with the title on the first line and notes below it. The skill `add-task` teaches it, so "put this on my list" is enough. The task is only added, never started.
-- **Done when:** a session that the list didn't start adds a task in manual mode without a prompt, and the task shows up under the project of its folder.
+- **What you get:** A Claude session can add a task to TaskHub with `taskhub add`: a folder, and a heredoc with the title on the first line and notes below it. The skill `add-task` teaches it, so "put this on my list" is enough. The task is only added, never started.
+- **Done when:** a session that TaskHub didn't start adds a task in manual mode without a prompt, and the task shows up under the project of its folder.
 - **Watch for:**
   - Saving a new task on the page clears the half-written one, and the next one goes to the same project. A task from a session must do neither.
   - The text comes from an agent, so the prompt of a started task must not call its note the user's own.
   - The command works in any session, also outside agterm and in a headless run, because it only writes to the store and only when it is called.
 - **INVEST notes:** clean. Needs iteration 2c only.
 
-### Iteration 3: Answer from the hub
+### Iteration 3: Answer from TaskHub
 - **Tickets:** T7, T8
 - **Status:** done
 - **Grouping rationale:** The stale check decides what a message carries, so delivery without it would be rebuilt at once.
 - **What you get:** Pick an offered answer or write your own on the task, and the agent continues. A text that could not be delivered stays visible with the reason.
-- **Design:** the mailbox carries only a ring without a number, and the text stays in the store. Before showing it, the hook's call of `taskhub deliver` checks the pane, the conversation and the number of the latest question. A "yes" to an old question goes back to the hub and never answers a new one.
+- **Design:** the mailbox carries only a ring without a number, and the text stays in the store. Before showing it, the hook's call of `taskhub deliver` checks the pane, the conversation and the number of the latest question. A "yes" to an old question goes back to TaskHub and never answers a new one.
 - **Done when:** replies reach an idle agent and a working one, and tests cover `/clear`, a newer question, a lost message and a closed session.
 - **Watch for:**
   - `Waiter` takes every message of its pane. A second waiter would compete for the same mail, so extend this one.
@@ -237,9 +237,9 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 - **Tickets:** T21, T22
 - **Status:** not started
 - **Grouping rationale:** A Codex task that can ask but can't hear the answer still sends the user to its session, so reporting and delivery come together.
-- **What you get:** Pick Claude or Codex when starting a task. A Codex task reports with the same commands, takes answers from the hub, and turns orange when it needs you.
-- **Permission prompts:** the hub only shows that the session needs you, and you answer there. Answering Codex prompts from the hub is not part of this epic.
-- **Done when:** a Codex task goes from start to finish with one question answered from the hub, and a stale answer is refused.
+- **What you get:** Pick Claude or Codex when starting a task. A Codex task reports with the same commands, takes answers from TaskHub, and turns orange when it needs you.
+- **Permission prompts:** TaskHub only shows that the session needs you, and you answer there. Answering Codex prompts from TaskHub is not part of this epic.
+- **Done when:** a Codex task goes from start to finish with one question answered from TaskHub, and a stale answer is refused.
 - **Watch for:**
   - Test first: which hook events does Codex fire at the end of a turn and at a permission prompt? Noticing a silent stop depends on it.
   - Codex runs commands in a sandbox, which may block writing to the store. The report commands may need an allow rule in Codex.
@@ -248,11 +248,11 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
   - A nested `codex exec` fires the same hooks and must not report for the task.
 - **INVEST notes:** needs iteration 3. Can move after iteration 5 if Codex only reviews in the second pane for now.
 
-### Iteration 5: Prompts and reviews in the hub
+### Iteration 5: Prompts and reviews in TaskHub
 - **Tickets:** T9, T10
 - **Status:** done
 - **Grouping rationale:** Both show a question the agent asked elsewhere as the same "needs you" card, and both send the answer back to where it was asked.
-- **What you get:** "Allow this command?" appears on the task with the full command, and a `PermissionRequest` hook hands the click to Claude. A waiting `webrev` review appears too and opens beside the list.
+- **What you get:** "Allow this command?" appears on the task with the full command, and a `PermissionRequest` hook hands the click to Claude. A waiting `webrev` review appears too and opens beside TaskHub.
 - **Done when:** a task that hits several permission prompts and one review is finished without opening its session.
 - **Watch for:**
   - Test first: can a prompt be read reliably from the transcript and the screen, and answered with `agtermctl session type`? If not, show the prompt and link to the session.
@@ -261,11 +261,11 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
   - This covers Claude Code prompts only. Codex has its own dialogs and log format.
 - **INVEST notes:** needs iteration 3. T9 rests on an untested technique, so its size is uncertain until that test is done.
 
-### Iteration 5b: The list on a tablet
+### Iteration 5b: TaskHub on a tablet
 - **Tickets:** T27
 - **Status:** done
 - **Grouping rationale:** Ungrouped, stands alone.
-- **What you get:** The list opens in a tablet's browser over the VPN that both devices are already in. Adding and starting tasks, answers, permission prompts and `webrev` reviews all work there, without touching agterm. agterm still runs on the computer, because the sessions live in it.
+- **What you get:** TaskHub opens in a tablet's browser over the VPN that both devices are already in. Adding and starting tasks, answers, permission prompts and `webrev` reviews all work there, without touching agterm. agterm still runs on the computer, because the sessions live in it.
 - **Done when:** on the tablet, a task goes from capture through a question, a permission prompt and a review to done, and a device that was not paired gets nothing.
 - **Watch for:**
   - Whoever opens the page can start agents and approve commands. Being in the VPN is not enough: pair each device once, for example with a QR code, and let the user revoke it.
@@ -294,7 +294,7 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 - **Grouping rationale:** Closing a session is only safe when the task can continue without it.
 - **What you get:** A finished task closes its session and moves to Done. Writing to it a day later opens a new session that first reads the task's history.
 - **Done when:** a task finished yesterday takes a follow-up and continues with the right context under the same number.
-- **Watch for:** close only sessions the hub opened, and only with the undoable close. First check that the session is not on screen, not busy, and has no typed text.
+- **Watch for:** close only sessions TaskHub opened, and only with the undoable close. First check that the session is not on screen, not busy, and has no typed text.
 - **INVEST notes:** needs iterations 2 and 3.
 
 ### Iteration 8: Router
@@ -317,7 +317,7 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 - **What you get:** A countdown that takes the recommended answer, a list of PRs and issues to start tasks from, a summary of the day, a progress bar, and notes between parallel tasks on one machine.
 - **Done when:** decided for each ticket after the split.
 - **Watch for:**
-  - Autopilot answers only `need` questions and reviews. It is a hub feature and works without auto mode.
+  - Autopilot answers only `need` questions and reviews. It is a TaskHub feature and works without auto mode.
   - A recommended answer can be "merge it". Autopilot is off by default, is switched on per task, and marks each answer it gave.
   - The author's first progress bar counted finished steps and stood still most of the time. Minutes left, reported by the agent, worked better.
 - **INVEST notes:** fails "Small" as one iteration. Split it into single tickets before planning.
@@ -325,10 +325,10 @@ Order: the earlier an iteration, the more it helps with losing track. Prompts an
 ## Out of scope
 
 - A phone version. A tablet is covered by iteration 5b.
-- Answering Codex permission prompts from the hub.
+- Answering Codex permission prompts from TaskHub.
 - Jira integration. It is postponed until after this epic.
 - GitLab and chat tools as sources of tasks.
-- Sharing the hub between people or machines.
+- Sharing TaskHub between people or machines.
 
 ## Progress Log
 - 2026-12-30: WBS created. 8 iterations defined.

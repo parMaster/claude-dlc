@@ -43,7 +43,7 @@ const (
 	errWrongCode = userError("This code is wrong or no longer valid. Get a new one on the Mac.")
 )
 
-// standIn plays the part of agterm for a review in a frame. It hands every call and every saved note to the list around it.
+// standIn plays the part of agterm for a review in a frame. It hands every call and every saved note to TaskHub around it.
 // The page of the review finds the notes in its storage, which a frame without an origin doesn't have.
 const standIn = `<script>
 (() => {
@@ -69,7 +69,7 @@ const standIn = `<script>
 })();
 </script>`
 
-// device is a tablet that was paired with this list.
+// device is a tablet that was paired with this TaskHub.
 type device struct {
 	Name    string  `json:"name"`
 	ID      int64   `json:"id"`
@@ -77,7 +77,7 @@ type device struct {
 	Seen    float64 `json:"seen"`
 }
 
-// access says where the list opens for devices. The port is 0 until the list was opened there once.
+// access says where TaskHub opens for devices. The port is 0 until TaskHub was opened there once.
 type access struct {
 	Address string `json:"address"`
 	Port    int    `json:"port"`
@@ -113,7 +113,7 @@ type remote struct {
 
 type deviceKey struct{}
 
-// withDevice notes which device a request came from. The list in agterm is number 0.
+// withDevice notes which device a request came from. TaskHub in agterm is number 0.
 func withDevice(ctx context.Context, id int64) context.Context {
 	return context.WithValue(ctx, deviceKey{}, id)
 }
@@ -240,7 +240,7 @@ func (s *server) watchAccess(ctx context.Context) {
 	defer s.closeAccess("")
 	for {
 		if err := s.updateAccess(ctx); err != nil && ctx.Err() == nil {
-			s.closeAccess("The list could not be opened for devices: " + err.Error())
+			s.closeAccess("TaskHub could not be opened for devices: " + err.Error())
 		}
 		select {
 		case <-ctx.Done():
@@ -315,7 +315,7 @@ func (s *server) updateAccess(ctx context.Context) error {
 
 // --- what a device can do
 
-// onDevices are the writes that a device may send. Everything else belongs to the list in agterm.
+// onDevices are the writes that a device may send. Everything else belongs to TaskHub in agterm.
 func onDevices() []string {
 	return []string{"/api/task", "/api/note", "/api/state", "/api/draft", "/api/folder", "/api/start", "/api/message", "/api/put-away",
 		"/api/prompt", "/api/cancel-review", "/api/review-page", "/api/submit-review"}
@@ -427,9 +427,9 @@ func (s *server) usePairing(typed string) bool {
 	return good
 }
 
-// panel is what the list in agterm shows about devices.
+// panel is what TaskHub in agterm shows about devices.
 type panel struct {
-	// URL is empty while the list is closed for devices, and Status says why if it should be open
+	// URL is empty while TaskHub is closed for devices, and Status says why if it should be open
 	URL    string `json:"url"`
 	Status string `json:"status"`
 	// Code is the one that can be typed now, or empty
@@ -467,7 +467,7 @@ func (s *server) panel(ctx context.Context) (*panel, error) {
 	return got, nil
 }
 
-// setAccess opens the list for devices at an address of a VPN, or closes it.
+// setAccess opens TaskHub for devices at an address of a VPN, or closes it.
 func (s *server) setAccess(ctx context.Context, on bool, address string) error {
 	a, err := s.store.access(ctx)
 	if err != nil {

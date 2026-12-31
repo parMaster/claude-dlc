@@ -4,6 +4,20 @@ Personal Claude Code plugins. Version headings use values from `plugins/<name>/.
 
 Entries sorted newest first.
 
+## taskhub 0.8.1 - 2026-12-31
+
+- The product is called TaskHub everywhere: on the page, in its sidebar row, in messages and in the texts for agents.
+  Texts that you send to an agent now begin with `[TaskHub]`. The `taskhub` commands keep their names.
+- The command in agterm's keymap is called "TaskHub" instead of "Tasks". Run `/agterm:tasks` once to rename yours; its
+  shortcut stays. Until then the old line keeps working.
+- An open row gets the new name when TaskHub replaces it, which the first press of the shortcut after the update does.
+  A row that holds unsaved text from before the update still stays open.
+
+## agterm 4.9.1 - 2026-12-31
+
+- The skills and the hook messages say TaskHub instead of "the task list". "Add this to TaskHub" now triggers
+  `add-task` as well.
+
 ## taskhub 0.8.0 - 2026-12-31
 
 Update the agterm plugin to 4.9.0 as well. Without it, reviews work on a tablet, but their buttons are small there.

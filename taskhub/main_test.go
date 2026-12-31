@@ -245,7 +245,7 @@ func (a *fakeApp) openRow() error {
 		return err
 	}
 	a.Next++
-	row := listRow(fmt.Sprintf("row-%d", a.Next), a.opt("--url"), "Tasks", "loaded")
+	row := listRow(fmt.Sprintf("row-%d", a.Next), a.opt("--url"), "TaskHub", "loaded")
 	var page overlay
 	if a.opt("--html") != "" {
 		page = a.newPage()
@@ -311,8 +311,8 @@ func (a *fakeApp) checkKeymap() error {
 	if strings.Contains(string(text), "nonsense") {
 		found = append(found, "line 1: nonsense")
 	}
-	if a.Taken && strings.Contains(string(text), `Tasks" cmd+shift+k`) {
-		found = append(found, "custom command 'Tasks' shortcut 'cmd+shift+k' conflicts with a built-in; keybind dropped")
+	if a.Taken && strings.Contains(string(text), `TaskHub" cmd+shift+k`) {
+		found = append(found, "custom command 'TaskHub' shortcut 'cmd+shift+k' conflicts with a built-in; keybind dropped")
 	}
 	if len(found) > 0 {
 		_, _ = fmt.Fprintln(os.Stdout, strings.Join(found, "\n"))

@@ -22,7 +22,7 @@ type tablet struct {
 	server *server
 	// there are the addresses in the VPN right now
 	there []string
-	// local is the list in agterm, and device the paired one; its secret is the key
+	// local is TaskHub in agterm, and device the paired one; its secret is the key
 	local, device serverInfo
 }
 
@@ -290,7 +290,7 @@ func TestAReviewFromADeviceReachesTheSession(t *testing.T) {
 	policy := header.Get("Content-Security-Policy")
 	reaches := func(what string) bool { return strings.Contains(policy, what) }
 	if !strings.HasPrefix(policy, "sandbox allow-scripts;") || reaches("allow-same-origin") || reaches("connect-src") {
-		t.Error("the frame could reach the list:", policy)
+		t.Error("the frame could reach TaskHub:", policy)
 	}
 	if !strings.Contains(page, "the plan") || strings.Index(page, "window.agterm") > strings.Index(page, "<title>") {
 		t.Error("the stand-in must come first:", page)

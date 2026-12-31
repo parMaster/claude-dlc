@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	// While a copy is open, its answer is looked for this often, because the user waits for the list.
+	// While a copy is open, its answer is looked for this often, because the user waits for TaskHub.
 	copyPause = 500 * time.Millisecond
 
 	errReviewOver = userError("This review is over already.")
@@ -33,7 +33,7 @@ type review struct {
 	Name string `json:"name"`
 	// page is the page in the session, and file what it shows
 	page, session, file string
-	// copyRow and copyPage are the copy beside the list, or empty
+	// copyRow and copyPage are the copy beside TaskHub, or empty
 	copyRow, copyPage string
 	ID                int64   `json:"id"`
 	Created           float64 `json:"created"`
@@ -315,7 +315,7 @@ func (s *server) pendingReview(ctx context.Context, id int64) (*review, error) {
 	return all[i], nil
 }
 
-// openReview shows a copy of the page in a row of its own beside the list, which can hold no page over it.
+// openReview shows a copy of the page in a row of its own beside TaskHub, which can hold no page over it.
 func (s *server) openReview(ctx context.Context, id int64) error {
 	s.reviewing.Lock()
 	defer s.reviewing.Unlock()
@@ -332,7 +332,7 @@ func (s *server) openReview(ctx context.Context, id int64) error {
 	}
 	beside := ownRow(everything, s.info)
 	if beside == nil {
-		return userError("The row of the task list was not found.")
+		return userError("The row of TaskHub was not found.")
 	}
 	var opened struct{ ID, PageID string }
 	err = agtermJSON(ctx, &opened, at(beside.ID, beside.window, "session", "overlay", "open", "--html", r.file,
@@ -365,7 +365,7 @@ func (s *server) cancelReview(ctx context.Context, id int64) error {
 	return errors.Join(s.store.saveDraft(ctx, r.draft(), new(string)), s.endReview(ctx, r, ""))
 }
 
-// ownRow returns the row of the list that talks to this server, the active one first, or nil.
+// ownRow returns the row of TaskHub that talks to this server, the active one first, or nil.
 func ownRow(everything []*session, info serverInfo) *session {
 	rows := slices.DeleteFunc(listRows(everything), func(row *session) bool { return !row.connected(info) })
 	if len(rows) == 0 {
@@ -374,7 +374,7 @@ func ownRow(everything []*session, info serverInfo) *session {
 	return rows[max(0, slices.IndexFunc(rows, func(row *session) bool { return row.Active }))]
 }
 
-// showList brings the user back to the list after a page beside it has closed.
+// showList brings the user back to TaskHub after a page beside it has closed.
 func showList(ctx context.Context, info serverInfo) error {
 	everything, err := sessions(ctx)
 	if err != nil {

@@ -28,7 +28,7 @@ const (
 	// A start that opened no session in this time is lost.
 	claimLife = 30 * time.Second
 
-	errNoTask = userError("This session has no task. Only a session that the task list started can report.")
+	errNoTask = userError("This session has no task. Only a session that TaskHub started can report.")
 )
 
 var (
@@ -109,7 +109,7 @@ func migrations() [][]string {
 			// since when the session asks something that no hook announced, or 0, and which subagent asks it
 			`ALTER TABLE starts ADD COLUMN elsewhere REAL NOT NULL DEFAULT 0`,
 			`ALTER TABLE starts ADD COLUMN elsewhere_agent TEXT NOT NULL DEFAULT ''`,
-			// page is agterm's id of the page in the session, and file what it shows. The copy beside the list has a row
+			// page is agterm's id of the page in the session, and file what it shows. The copy beside TaskHub has a row
 			// of its own; both of its columns are empty while it is closed.
 			`CREATE TABLE reviews (
              id INTEGER PRIMARY KEY AUTOINCREMENT, start INTEGER NOT NULL REFERENCES starts(id), page TEXT NOT NULL UNIQUE,
@@ -121,10 +121,10 @@ func migrations() [][]string {
 			`CREATE TABLE devices (
              id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE,
              created REAL NOT NULL, seen REAL NOT NULL)`,
-			// one row: where the list opens for devices; port is 0 until it was opened once
+			// one row: where TaskHub opens for devices; port is 0 until it was opened once
 			`CREATE TABLE access (
              id INTEGER PRIMARY KEY CHECK (id = 1), address TEXT NOT NULL, port INTEGER NOT NULL, enabled INTEGER NOT NULL)`,
-			// device 0 is the list in agterm
+			// device 0 is TaskHub in agterm
 			`ALTER TABLE drafts RENAME TO old_drafts`,
 			`CREATE TABLE drafts (device INTEGER NOT NULL, name TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (device, name))`,
 			`INSERT INTO drafts (device, name, text) SELECT 0, name, text FROM old_drafts`,
@@ -153,7 +153,7 @@ const (
 	stageWaiting = "waiting"
 )
 
-// The states of a task that the hub sets by itself. The others are "waiting" and "done".
+// The states of a task that TaskHub sets by itself. The others are "waiting" and "done".
 const (
 	stateLeft  = "left"
 	stateNeeds = "needs"
@@ -169,7 +169,7 @@ const (
 	endCleared     = "cleared"
 )
 
-// ending is what the hub noticed since the agent's last report.
+// ending is what TaskHub noticed since the agent's last report.
 type ending struct {
 	Kind string  `json:"kind"`
 	Text string  `json:"text"`

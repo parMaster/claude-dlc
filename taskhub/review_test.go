@@ -36,7 +36,7 @@ func newReview(t *testing.T) *reviewBox {
 	t.Helper()
 	b := &reviewBox{agentBox: newWriter(t), session: os.Getenv("AGTERM_SESSION_ID")}
 	if code, _, err := b.run("open"); code != 0 {
-		t.Fatal("the list did not open:", err)
+		t.Fatal("TaskHub did not open:", err)
 	}
 	b.page = b.ctl("session", "overlay", "open", "--html", pageFile, "--pane", "right", "--target", b.session)
 	b.tell(b.page)
@@ -60,7 +60,7 @@ func (b *reviewBox) state() fakeApp {
 	return app
 }
 
-// row returns the id of the copy beside the list, or "".
+// row returns the id of the copy beside TaskHub, or "".
 func (b *reviewBox) row() string {
 	b.Helper()
 	for _, s := range b.state().Windows[0].Sessions {
@@ -106,7 +106,7 @@ func TestAReviewFromTheListReachesTheSession(t *testing.T) {
 			continue
 		}
 		toList := func(call string) bool { return strings.HasPrefix(call, "session select --target row-") }
-		b.wait("the way back to the list", func() bool { return slices.ContainsFunc(b.selects(), toList) })
+		b.wait("the way back to TaskHub", func() bool { return slices.ContainsFunc(b.selects(), toList) })
 	}
 }
 
@@ -137,7 +137,7 @@ func TestAnAnswerInTheSessionClosesTheCopy(t *testing.T) {
 	b.wantOver()
 	equal(t, "notes", len(b.task().Notes), 0)
 
-	// a page that nobody opened from the list
+	// a page that nobody opened from TaskHub
 	page := b.ctl("session", "overlay", "open", "--html", pageFile, "--target", b.session)
 	b.tell(page)
 	b.ctl("session", "overlay", "close", "--target", b.session)

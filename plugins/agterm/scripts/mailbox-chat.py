@@ -31,7 +31,8 @@ LABEL = "[peer chat]"
 REPLY_LINE = "If you answer, use mailbox-chat.py say; do not reply only to acknowledge."
 WAIT_ROUND_SECONDS = 30
 WAKE = 2
-# the first words of a message that only says that the user wrote a text in the task list
+# the first words of a message that only says that the user wrote a text in TaskHub;
+# taskhub updates separately, so both sides keep exactly these words
 RING = "[task list ring]"
 CODEX_START_SECONDS = 60
 CODEX_START_POLL_SECONDS = 1.0
@@ -212,7 +213,7 @@ class Waiter:
     non-compact SessionStart clear it. Esc fires no Stop, so mail after an interrupted turn waits for
     the next turn's end.
 
-    In a session of the task list it also delivers what the user wrote there. `taskhub deliver` holds
+    In a session of TaskHub it also delivers what the user wrote there. `taskhub deliver` holds
     those texts and decides which may go out; the mailbox only carries a ring, and a lost one costs
     no more than a wait round.
     """
@@ -221,7 +222,7 @@ class Waiter:
     READ_ATTEMPTS = 3
     RETRY_SECONDS = 1.0
     LOCK_POLL_SECONDS = 1.0
-    # how often a rung task list is asked again while the agent is busy
+    # how often TaskHub is asked again while the agent is busy
     HUB_POLL_SECONDS = 5.0
     # a waiter whose Claude Code exited notices after its current read round, then frees the lock
     TAKEOVER_SECONDS = WAIT_ROUND_SECONDS + 15
@@ -352,7 +353,7 @@ class Waiter:
 
     @staticmethod
     def from_hub(how: str) -> str:
-        """the texts from the task list that may go to this agent now; they count as delivered from here on."""
+        """the texts from TaskHub that may go to this agent now; they count as delivered from here on."""
         try:
             res = run(["taskhub", "deliver", how])
         except (OSError, subprocess.SubprocessError):

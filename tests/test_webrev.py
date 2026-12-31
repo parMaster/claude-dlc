@@ -211,7 +211,7 @@ class TestReview(unittest.TestCase):
         patcher = mock.patch("tempfile.gettempdir", return_value=tmp.name)
         patcher.start()
         self.addCleanup(patcher.stop)
-        # these tests may run in a session of the task list, which must not get their pages
+        # these tests may run in a session of TaskHub, which must not get their pages
         env = mock.patch.dict(os.environ)
         env.start()
         self.addCleanup(env.stop)

@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Hook for the events that begin or end a turn or a conversation: hands the event to
-# `taskhub turn`, so the task list shows when an agent stopped without a report.
+# `taskhub turn`, so TaskHub shows when an agent stopped without a report.
 #
 # With `deliver`, for the end of a batch of tool calls: prints what the user wrote to the
-# agent in the task list, in the form that Claude reads in the middle of a turn.
+# agent in TaskHub, in the form that Claude reads in the middle of a turn.
 #
-# With `prompt`, for a permission prompt: waits until the user answers in the task list and
+# With `prompt`, for a permission prompt: waits until the user answers in TaskHub and
 # prints that answer. The dialog in the session works meanwhile, and Claude Code ends this
 # script when the user says no there.
 #
-# Only a session that the task list started has TASKHUB_START. A headless `claude -p`
+# Only a session that TaskHub started has TASKHUB_START. A headless `claude -p`
 # inside it inherits the variable, but its turns are not the agent's.
 #
 # It always exits 0 and prints nothing else: exit 2 would keep Claude from stopping, and

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tasks</title>
+<title>TaskHub</title>
 <style>
 :root {
   color-scheme: light dark;
@@ -118,7 +118,7 @@ textarea:focus { border-color: var(--accent); }
   <div id="list"></div>
 </main>
 <form class="pair" id="pair" hidden>
-  <p>This device is not paired. Open "Devices" in the list on the Mac, press "Pair a device", and type the code here.</p>
+  <p>This device is not paired. Open "Devices" in TaskHub on the Mac, press "Pair a device", and type the code here.</p>
   <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX">
   <p class="offline" id="refused"></p>
   <button class="act">Pair</button>
@@ -130,7 +130,7 @@ const STATES = {left: 'left', needs: 'needs me', waiting: 'waiting', done: 'done
 const RANK = {needs: 0, left: 1, waiting: 2, done: 3};
 const POLL = 2000, DRAFT_WAIT = 300;
 let data = null, view = 'open', openId = null, online = false, waited = false;
-// a tablet reaches the list over the VPN; what needs agterm on the screen is left out there
+// a tablet reaches TaskHub over the VPN; what needs agterm on the screen is left out there
 const DEVICE = 'device' in document.documentElement.dataset;
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -162,10 +162,10 @@ const call = async (path, body) => {
 
 // `open` reads the title: it must not close a row whose text is nowhere else
 const dirty = new Map();
-const showTitle = () => { document.title = dirty.size ? 'Tasks (unsaved)' : online ? 'Tasks' : 'Tasks (not connected)'; };
+const showTitle = () => { document.title = dirty.size ? 'TaskHub (unsaved)' : online ? 'TaskHub' : 'TaskHub (not connected)'; };
 const setOnline = (on, why) => {
   online = on;
-  $('offline').textContent = why || (DEVICE ? 'The Mac does not answer. It must be awake, with the VPN connected and the task list running.' : 'Not connected, press the shortcut');
+  $('offline').textContent = why || (DEVICE ? 'The Mac does not answer. It must be awake, with the VPN connected and TaskHub running.' : 'Not connected, press the shortcut');
   $('offline').hidden = on;
   if (on || waited) document.body.hidden = false;
   showTitle();
@@ -551,7 +551,7 @@ const heading = (name, count) => reuse('group:' + name, String(count), () => { c
 const TABS = [['open', 'open', ''], ['needs', 'needs me', ' n-needs'], ['waiting', 'waiting', ''], ['done', 'done', '']];
 const tabs = TABS.map(([k]) => btn('tab', '', () => { view = k; openId = null; draw(); }));
 const devicesTab = btn('tab', 'Devices', () => { $('devices').hidden = !$('devices').hidden; devicesTab.classList.toggle('on', !$('devices').hidden); panelSign = ''; if (!$('devices').hidden) refresh(); });
-$('tabs').append(...tabs, el('span', 'sp'), ...(DEVICE ? [] : [devicesTab]), el('span', '', 'Tasks'));
+$('tabs').append(...tabs, el('span', 'sp'), ...(DEVICE ? [] : [devicesTab]), el('span', '', 'TaskHub'));
 
 // --- the tablets, in agterm only
 
@@ -580,7 +580,7 @@ const drawDevices = async () => {
 
 // --- a review on a tablet
 
-// The page of a review runs in a frame without an origin. It can only send messages, and this list acts on them for that review alone.
+// The page of a review runs in a frame without an origin. It can only send messages, and TaskHub acts on them for that review alone.
 let reviewing = null;
 const closeFrame = () => { if (reviewing) reviewing.box.remove(); reviewing = null; };
 const openFrame = async (r) => {
@@ -590,7 +590,7 @@ const openFrame = async (r) => {
   try { got = await send('/api/review-page', {review: r.id}); } catch (e) { if (refused(e)) toast(e.message); else failed(e); await refresh(); return; }
   if (reviewing) return;
   const box = el('div', 'frame'), bar = el('div', 'bar'), page = el('iframe');
-  bar.append(btn('act', 'Back to the list', closeFrame), el('span', '', r.name));
+  bar.append(btn('act', 'Back to TaskHub', closeFrame), el('span', '', r.name));
   page.src = '/review/' + got.code; box.append(bar, page);
   reviewing = {id: r.id, box, page}; document.body.append(box);
 };

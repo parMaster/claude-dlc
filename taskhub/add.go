@@ -10,7 +10,7 @@ import (
 
 const addForm = `Use: taskhub add "<folder>" <<'TASK', then the title in one line, then notes below it if any, then a line with TASK`
 
-// add puts a task on the user's list, in the project of a folder. It never starts the task.
+// add puts a task into the user's TaskHub, in the project of a folder. It never starts the task.
 func (h *hub) add(ctx context.Context, args []string) error {
 	wrong := func(why string) error { return userError(why + " " + addForm) }
 	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
@@ -34,7 +34,7 @@ func (h *hub) add(ctx context.Context, args []string) error {
 	}
 	st, err := openOwnStore(ctx)
 	if errors.Is(err, errNoTask) {
-		return userError("There is no task list yet. The user can create it with: taskhub setup")
+		return userError("TaskHub is not set up yet. The user can do that with: taskhub setup")
 	}
 	if err != nil {
 		return err

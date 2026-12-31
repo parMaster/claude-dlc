@@ -15,7 +15,7 @@ test:
 	go test ./...
 	golangci-lint run ./...
 
-# build this checkout and open it beside the real list; delete the folder to start over
+# build this checkout and open it beside the real TaskHub; delete the folder to start over
 # The claude beside it loads this checkout's plugin, whose hook approves the report commands.
 try:
 	mkdir -p "$(TRY)/bin" "$(TRY)/data"

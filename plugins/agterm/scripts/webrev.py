@@ -416,7 +416,7 @@ def await_page(page_id: str, session: str, pane: str, output: Path) -> tuple[str
 
 
 def tell_task_list(page_id: str, page_file: Path, name: str) -> None:
-    """Show the review on its task, in a session that the task list started; nothing here may disturb the review."""
+    """Show the review on its task, in a session that TaskHub started; nothing here may disturb the review."""
     if not os.environ.get("TASKHUB_START"):
         return
     about = json.dumps({"page": page_id, "file": str(page_file), "name": name})

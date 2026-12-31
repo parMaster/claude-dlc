@@ -1,4 +1,4 @@
-// Taskhub keeps a list of everything the user has to do, as a page in a sidebar row of agterm.
+// TaskHub keeps a list of everything the user has to do, as a page in a sidebar row of agterm.
 //
 // One binary holds the store, the server and the page. The shortcut and agterm start the server when it is needed.
 package main
@@ -30,34 +30,34 @@ const (
 	privateDir   = 0o700
 )
 
-const usage = `Tasks: a list of everything you have to do, as a page in a sidebar row of agterm.
+const usage = `TaskHub: a list of everything you have to do, as a page in a sidebar row of agterm.
 
-  taskhub setup      create the store folder, add the hook and keymap lines, open the list
-  taskhub open       agterm's "Tasks" command: show the list, or go back when it already has the focus
+  taskhub setup      create the store folder, add the hook and keymap lines, open TaskHub
+  taskhub open       agterm's "TaskHub" command: show TaskHub, or go back when it already has the focus
   taskhub launched   agterm's app.launched hook: start the server, replace the row agterm restored
   taskhub serve      the server itself, started by the commands above
 
-Any session can put a task on the list. It is only added, never started:
+Any session can add a task to TaskHub. It is only added, never started:
 
   taskhub add "<folder>" <<'TASK'
   The title, in one line
   Notes below it, if there are any
   TASK
 
-An agent that the list started reports on its task with these. The text comes in through a quoted heredoc:
+An agent that TaskHub started reports on its task with these. The text comes in through a quoted heredoc:
 
   taskhub stage <name>   what it is doing: analyzing, planning, implementing, reviewing, finalizing or waiting
   taskhub need           a question to the user, with an answer per line at the end: "- " or, if recommended, "* "
   taskhub plan <number>  the steps of the task, one per line, and the number of the one it is at
   taskhub finish         the task is done, with this result; refused while later steps are open
 
-  taskhub agent <start number>   the command of a session that the list opens; it becomes the agent
+  taskhub agent <start number>   the command of a session that TaskHub opens; it becomes the agent
   taskhub turn                   for the agterm plugin's hooks in that session: a turn began or ended, as JSON
   taskhub deliver <how>          for the same hooks: print what the user wrote to the agent on the page, once
   taskhub prompt                 for the same hooks: show a permission prompt on the task, wait, print the user's answer
   taskhub review                 for the plugin's webrev.py in that session: show on the task that a page waits for the user
 
-  <data> is $TASKHUB_DATA if that is set, for a test build with a list of its own.
+  <data> is $TASKHUB_DATA if that is set, for a test build with tasks of its own.
   <data>/tasks.db     the store: tasks, notes and half-written text
   <data>/server.json   port and secret of the running server
   <data>/server.lock   held by the running server; the system frees it when the process dies
@@ -164,7 +164,7 @@ func (h *hub) run(ctx context.Context, args []string, stderr io.Writer) int {
 	if told := userError(""); errors.As(err, &told) {
 		_, _ = fmt.Fprintln(stderr, told)
 	} else {
-		_, _ = fmt.Fprintln(stderr, "The task list failed:", err)
+		_, _ = fmt.Fprintln(stderr, "TaskHub failed:", err)
 	}
 	if args[0] == "launched" {
 		// agterm shows a banner for a failing hook, and the next press of the shortcut says what is wrong

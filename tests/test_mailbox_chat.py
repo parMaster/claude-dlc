@@ -574,7 +574,7 @@ class WaiterTest(StateTest):
 
 
 class HubWaiterTest(StateTest):
-    """the waiter in a session that the task list started."""
+    """the waiter in a session that TaskHub started."""
 
     def setUp(self):
         super().setUp()

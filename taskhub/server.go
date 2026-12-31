@@ -30,7 +30,7 @@ import (
 )
 
 const (
-	// The path marks the rows of this list in agterm's tree, whatever port they were opened with.
+	// The path marks the rows of this TaskHub in agterm's tree, whatever port they were opened with.
 	pagePath     = "/agterm-tasks"
 	secretHeader = "X-Tasks-Secret"
 	serverFile   = "server.json"
@@ -47,7 +47,7 @@ const (
 	codeBytes   = 18
 )
 
-// listPath is the page's path. Another store has one of its own, so two lists never take each other's row for a stale one.
+// listPath is the page's path. Another store has one of its own, so two TaskHubs never take each other's row for a stale one.
 func listPath() string {
 	data := os.Getenv(dataVariable)
 	if data == "" {
@@ -515,7 +515,7 @@ func (h *hub) serve(ctx context.Context) error {
 		return err
 	}
 	if !taken {
-		return userError("The task server is busy and does not answer.")
+		return userError("The TaskHub server is busy and does not answer.")
 	}
 	// this also keeps the file in use, so the garbage collector can't close it and free the lock
 	defer func() { _ = lock.Close() }()

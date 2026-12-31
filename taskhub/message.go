@@ -18,10 +18,11 @@ const (
 	// This much of a question is repeated above its answer.
 	maxQuoted = 300
 
-	// The first words of every text that the agent gets from the list.
-	messageLabel = "[task list]"
+	// The first words of every text that the agent gets from TaskHub.
+	messageLabel = "[TaskHub]"
 	// The mailbox only rings. The plugin knows a ring by its first words; an older one shows it to the agent.
-	ring = "[task list ring] The user wrote a text for this session in the task list. " +
+	// The words in brackets stay as they are, because the plugin updates separately and looks for exactly these.
+	ring = "[task list ring] The user wrote a text for this session in TaskHub. " +
 		"If you can read this, the agterm plugin is too old to deliver it. Ask the user to update the plugin."
 
 	errNoSession = userError("This task has no session yet.")
@@ -101,7 +102,7 @@ func (r *receiver) refuses(m *message) string {
 	case r.gone:
 		return "the agent is gone"
 	case r.known == "":
-		return "this session can't take texts from the list, so answer in the session"
+		return "this session can't take texts from TaskHub, so answer in the session"
 	case r.known != r.conversation || r.known != m.conversation:
 		return "the conversation was cleared"
 	case r.asked > m.Question:
@@ -259,7 +260,7 @@ func (s *store) putAway(ctx context.Context, id int64, as string) error {
 
 // forAgent is a text as the agent reads it.
 func (m *message) forAgent(ctx context.Context, tx *sql.Tx, taskID int64) (string, error) {
-	head := fmt.Sprintf("%s The user wrote this for you in the task list, about task #%d.", messageLabel, taskID)
+	head := fmt.Sprintf("%s The user wrote this for you in TaskHub, about task #%d.", messageLabel, taskID)
 	if m.Answer {
 		var question string
 		if err := tx.QueryRowContext(ctx, "SELECT text FROM reports WHERE id = ?", m.Question).Scan(&question); err != nil {
